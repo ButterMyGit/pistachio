@@ -1,0 +1,139 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:local_auth/local_auth.dart';
+import 'package:pistachio/state/app_providers.dart';
+import 'package:pistachio/theme/cashew_icons.dart';
+import 'package:pistachio/ui/screens/activities_screen.dart';
+import 'package:pistachio/ui/screens/analytics_screen.dart';
+import 'package:pistachio/ui/screens/home_screen.dart';
+import 'package:pistachio/ui/screens/more_screen.dart';
+import 'package:pistachio/ui/sheets/quick_entry_sheet.dart';
+
+class AppShell extends ConsumerStatefulWidget {
+  const AppShell({super.key});
+
+  @override
+  ConsumerState<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver {
+  int _tabIndex = 0;
+  bool _unlocked = true;
+  bool _checkedInitialLock = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused &&
+        ref.read(appSettingsProvider).biometricLock) {
+      setState(() => _unlocked = false);
+    } else if (state == AppLifecycleState.resumed && !_unlocked) {
+      _authenticate();
+    }
+  }
+
+  Future<void> _authenticate() async {
+    final auth = LocalAuthentication();
+    try {
+      final ok = await auth.authenticate(
+        localizedReason: 'Unlock Pistachio Portfolio',
+        options: const AuthenticationOptions(stickyAuth: true),
+      );
+      if (ok && mounted) setState(() => _unlocked = true);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = ref.watch(appSettingsProvider);
+
+    if (!_checkedInitialLock && settings.biometricLock) {
+      _checkedInitialLock = true;
+      _unlocked = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _authenticate());
+    }
+
+    if (settings.biometricLock && !_unlocked) {
+      return Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CashewIcons.badge(
+                'padlock.png',
+                color: Theme.of(context).colorScheme.primary,
+                size: 76,
+                borderRadius: 24,
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Pistachio is Locked',
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _authenticate,
+                icon: const Icon(Icons.fingerprint_rounded),
+                label: const Text('Unlock'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final pages = [
+      HomeScreen(onNavigateTab: (i) => setState(() => _tabIndex = i)),
+      const ActivitiesScreen(),
+      const AnalyticsScreen(),
+      const MoreScreen(),
+    ];
+
+    return Scaffold(
+      body: IndexedStack(index: _tabIndex, children: pages),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => showQuickEntrySheet(context),
+        tooltip: 'Add Activity',
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        child: const Icon(Icons.add_rounded, size: 28),
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tabIndex,
+        onDestinationSelected: (i) => setState(() => _tabIndex = i),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home_rounded),
+            label: 'Home',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.receipt_long_outlined),
+            selectedIcon: Icon(Icons.receipt_long_rounded),
+            label: 'Activities',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.pie_chart_outline_rounded),
+            selectedIcon: Icon(Icons.pie_chart_rounded),
+            label: 'Analytics',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.grid_view_outlined),
+            selectedIcon: Icon(Icons.grid_view_rounded),
+            label: 'More',
+          ),
+        ],
+      ),
+    );
+  }
+}
