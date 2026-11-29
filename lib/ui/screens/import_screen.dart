@@ -9,6 +9,7 @@ import 'package:pistachio/core/money.dart';
 import 'package:pistachio/services/importers/csv_importers.dart';
 import 'package:pistachio/services/importers/import_models.dart';
 import 'package:pistachio/services/importers/kraken_api_service.dart';
+import 'package:pistachio/services/importers/wealthfolio_importer.dart';
 import 'package:pistachio/state/app_providers.dart';
 import 'package:pistachio/theme/cashew_icons.dart';
 import 'package:pistachio/theme/cashew_theme.dart';
@@ -25,6 +26,7 @@ class ImportScreen extends ConsumerStatefulWidget {
 class _ImportScreenState extends ConsumerState<ImportScreen> {
   String? _selectedAccountId;
   ImportPreviewResult? _preview;
+  WealthfolioZipPreview? _wfPreview;
   String? _rawGenericCsv;
   List<String> _genericHeaders = [];
   int _dateCol = 0;
@@ -63,6 +65,69 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
     super.dispose();
   }
 
+  Future<void> _pickWealthfolioZip() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['zip'],
+    );
+    if (result == null || result.files.single.path == null) return;
+
+    setState(() => _busy = true);
+    try {
+      final bytes = await File(result.files.single.path!).readAsBytes();
+      final existingHashes =
+          await ref.read(databaseProvider).getAllDedupeHashes();
+      final parsed = WealthfolioImporter.parseZipBytes(
+        bytes,
+        existingHashes: existingHashes,
+      );
+      setState(() {
+        _wfPreview = parsed;
+        _preview = null;
+        _rawGenericCsv = null;
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not read Wealthfolio ZIP: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _commitWealthfolio() async {
+    if (_wfPreview == null) return;
+    setState(() => _busy = true);
+    try {
+      final summary = await WealthfolioImporter.commitPreview(
+        db: ref.read(databaseProvider),
+        preview: _wfPreview!,
+      );
+      ref.invalidate(netWorthSeriesProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Imported ${summary.accountsCreated} accounts, ${summary.activitiesInserted} activities '
+              '(${summary.pairedTransfers} paired transfers, ${summary.preciousMetalsImported} gold/metal items).',
+            ),
+          ),
+        );
+        setState(() => _wfPreview = null);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Wealthfolio import failed: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _pickCsv({ImportSource? forceSource}) async {
     if (_selectedAccountId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -96,6 +161,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
           _priceCol = headers.length > 4 ? 4 : null;
           _amtCol = headers.length > 5 ? 5 : null;
           _preview = null;
+          _wfPreview = null;
         });
       } else {
         final parsed = CsvImporters.parseAuto(
@@ -106,6 +172,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
         );
         setState(() {
           _rawGenericCsv = null;
+          _wfPreview = null;
           _preview = parsed;
         });
       }
@@ -171,6 +238,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
       );
       setState(() {
         _rawGenericCsv = null;
+        _wfPreview = null;
         _preview = parsed;
       });
     } catch (e) {
@@ -232,26 +300,114 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
         children: [
-          if (accounts.isEmpty)
-            EmptyStateCard(
+          // 1. One-Tap Wealthfolio Full Export ZIP Importer (auto-creates accounts & pairs transfers!)
+          const CashewSectionHeader(title: 'Full Portfolio Migration'),
+          CashewCard(
+            borderColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.4),
+            child: _ImporterOptionTile(
               iconName: 'investment.png',
-              title: 'Create a Target Account First',
+              color: PistachioPalettes.pistachioGreen,
+              title: 'Wealthfolio Export (.zip)',
               subtitle:
-                  'Create your Schwab, Robinhood, or Kraken account before importing statements.',
-              buttonLabel: 'Create Account',
-              onButtonTap: () async {
-                final created = await showAccountEditorSheet(context);
-                if (created != null && mounted) {
-                  setState(() => _selectedAccountId = created.id);
-                }
-              },
+                  'Auto-creates all accounts, pairs transfers between accounts, imports physical gold & fixes sub-cent cash dust',
+              onTap: _busy ? null : _pickWealthfolioZip,
+            ),
+          ),
+
+          if (_wfPreview != null) ...[
+            const SizedBox(height: 12),
+            CashewCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Wealthfolio Export Ready',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      CashewPill(
+                        label: '${_wfPreview!.accounts.length} Accounts',
+                        color: PistachioPalettes.pistachioGreen,
+                      ),
+                      CashewPill(
+                        label: '${_wfPreview!.newActivities.length} Activities',
+                        color: const Color(0xFF42A5F5),
+                      ),
+                      CashewPill(
+                        label:
+                            '${_wfPreview!.pairedTransfersCount} Paired Transfers',
+                        color: pColors.upcoming,
+                      ),
+                      if (_wfPreview!.preciousMetalsCount > 0)
+                        CashewPill(
+                          label:
+                              '${_wfPreview!.preciousMetalsCount} Gold/Metals',
+                          color: pColors.gold,
+                        ),
+                      if (_wfPreview!.duplicateCount > 0)
+                        CashewPill(
+                          label: '${_wfPreview!.duplicateCount} Duplicates',
+                          color: pColors.warning,
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  for (final a in _wfPreview!.accounts)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Text('• ${a.name} (${a.accountType.label})',
+                          style: const TextStyle(fontSize: 13)),
+                    ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: _busy ? null : _commitWealthfolio,
+                      icon: const Icon(Icons.check_circle_rounded),
+                      label: Text(
+                        'Import Full Wealthfolio Portfolio (${_wfPreview!.newActivities.length})',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 18),
+          const CashewSectionHeader(title: 'Single-Account CSV Importers'),
+          if (accounts.isEmpty)
+            CashewCard(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Import a Wealthfolio ZIP above (auto-creates accounts), or create an account first to import single CSVs.',
+                      style: TextStyle(color: pColors.textMuted, fontSize: 13),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () async {
+                      final created = await showAccountEditorSheet(context);
+                      if (created != null && mounted) {
+                        setState(() => _selectedAccountId = created.id);
+                      }
+                    },
+                    child: const Text('Add'),
+                  ),
+                ],
+              ),
             )
           else ...[
             CashewCard(
               child: DropdownButtonFormField<String>(
                 initialValue: _selectedAccountId,
                 decoration:
-                    const InputDecoration(labelText: 'Import Into Account'),
+                    const InputDecoration(labelText: 'Import CSV Into Account'),
                 items: accounts
                     .map((a) => DropdownMenuItem(value: a.id, child: Text(a.name)))
                     .toList(),
@@ -261,10 +417,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                 }),
               ),
             ),
-            const SizedBox(height: 14),
-
-            // CSV Import Cards
-            const CashewSectionHeader(title: 'CSV / TSV File Importers'),
+            const SizedBox(height: 12),
             CashewCard(
               child: Column(
                 children: [
@@ -272,193 +425,196 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                     iconName: 'bank.png',
                     color: const Color(0xFF42A5F5),
                     title: 'Charles Schwab Transactions CSV',
-                    subtitle: 'Auto-handles Buy, Sell, DRIP, Dividends, Splits, Tax, Transfers',
-                    onTap: _busy ? null : () => _pickCsv(forceSource: ImportSource.schwabCsv),
+                    subtitle:
+                        'Handles Buy, Sell, paired DRIP, Stock Splits, Dividends & Transfers',
+                    onTap: _busy
+                        ? null
+                        : () => _pickCsv(forceSource: ImportSource.schwabCsv),
                   ),
                   const Divider(height: 18),
                   _ImporterOptionTile(
                     iconName: 'plant.png',
                     color: const Color(0xFF63A355),
                     title: 'Robinhood Account Activity CSV',
-                    subtitle: 'Supports fractional shares, CDIV, ACH, SLIP, splits & crypto',
-                    onTap: _busy ? null : () => _pickCsv(forceSource: ImportSource.robinhoodCsv),
+                    subtitle: 'Fractional shares, CDIV, ACH, SLIP, splits & crypto',
+                    onTap: _busy
+                        ? null
+                        : () =>
+                            _pickCsv(forceSource: ImportSource.robinhoodCsv),
                   ),
                   const Divider(height: 18),
                   _ImporterOptionTile(
                     iconName: 'crypto.png',
                     color: const Color(0xFF7E57C2),
                     title: 'Kraken Ledgers or Trades CSV',
-                    subtitle: 'Auto-pairs multi-leg refid trades, FX swaps & Earn rewards',
+                    subtitle:
+                        'Auto-pairs refid trades, FX swaps & Earn rewards',
                     onTap: _busy ? null : () => _pickCsv(),
                   ),
                   const Divider(height: 18),
                   _ImporterOptionTile(
                     iconName: 'folder.png',
                     color: const Color(0xFF78909C),
-                    title: 'Generic CSV (Custom Column Mapper)',
-                    subtitle: 'Map columns from any other brokerage or spreadsheet',
-                    onTap: _busy ? null : () => _pickCsv(forceSource: ImportSource.genericCsv),
+                    title: 'Generic CSV (Column Mapper)',
+                    subtitle: 'Map columns from any brokerage or spreadsheet',
+                    onTap: _busy
+                        ? null
+                        : () => _pickCsv(forceSource: ImportSource.genericCsv),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
 
-            // Optional Read-Only Kraken API Sync
-            const CashewSectionHeader(title: 'Kraken Read-Only API Sync'),
+            // Optional Read-Only Kraken API Sync (neatly collapsed)
             CashewCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+              child: ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const Text('Kraken Read-Only API Sync (Optional)',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
                 children: [
-                  Text(
-                    'Optional: paste a read-only Kraken API key ("Query Funds" + "Query Ledger Entries" only). Stored encrypted in Android Keystore.',
-                    style: TextStyle(fontSize: 12.5, color: pColors.textMuted),
-                  ),
-                  const SizedBox(height: 10),
                   TextField(
                     controller: _krakenKeyCtrl,
-                    decoration: const InputDecoration(labelText: 'Kraken API Key'),
+                    decoration:
+                        const InputDecoration(labelText: 'Kraken API Key'),
                   ),
                   const SizedBox(height: 8),
                   TextField(
                     controller: _krakenSecretCtrl,
                     obscureText: true,
-                    decoration:
-                        const InputDecoration(labelText: 'Kraken Private Key (Base64)'),
+                    decoration: const InputDecoration(
+                        labelText: 'Kraken Private Key (Base64)'),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
                       onPressed: _busy ? null : _syncKrakenApi,
                       icon: const Icon(Icons.sync_rounded),
-                      label: const Text('Fetch Kraken Ledgers Preview'),
+                      label: const Text('Fetch Kraken Ledgers'),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+              ),
+            ),
+          ],
+
+          if (_rawGenericCsv != null && _genericHeaders.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            const CashewSectionHeader(title: 'Map Generic CSV Columns'),
+            CashewCard(
+              child: Column(
+                children: [
+                  _colDropdown('Date Column *', _dateCol,
+                      (v) => setState(() => _dateCol = v!)),
+                  const SizedBox(height: 8),
+                  _colDropdown('Activity Type Column *', _typeCol,
+                      (v) => setState(() => _typeCol = v!)),
+                  const SizedBox(height: 8),
+                  _colDropdown('Symbol Column', _symbolCol,
+                      (v) => setState(() => _symbolCol = v),
+                      nullable: true),
+                  const SizedBox(height: 8),
+                  _colDropdown('Quantity Column', _qtyCol,
+                      (v) => setState(() => _qtyCol = v),
+                      nullable: true),
+                  const SizedBox(height: 8),
+                  _colDropdown('Unit Price Column', _priceCol,
+                      (v) => setState(() => _priceCol = v),
+                      nullable: true),
+                  const SizedBox(height: 8),
+                  _colDropdown('Total Amount Column', _amtCol,
+                      (v) => setState(() => _amtCol = v),
+                      nullable: true),
+                  const SizedBox(height: 8),
+                  _colDropdown('Currency Column', _curCol,
+                      (v) => setState(() => _curCol = v),
+                      nullable: true),
+                  const SizedBox(height: 8),
+                  _colDropdown('Fee Column', _feeCol,
+                      (v) => setState(() => _feeCol = v),
+                      nullable: true),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: _applyGenericMapping,
+                      child: const Text('Build Preview'),
                     ),
                   ),
                 ],
               ),
             ),
+          ],
 
-            // Generic CSV Column Mapper UI
-            if (_rawGenericCsv != null && _genericHeaders.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              const CashewSectionHeader(title: 'Map Generic CSV Columns'),
-              CashewCard(
-                child: Column(
-                  children: [
-                    _colDropdown('Date Column *', _dateCol, (v) => setState(() => _dateCol = v!)),
-                    const SizedBox(height: 8),
-                    _colDropdown('Activity Type Column *', _typeCol, (v) => setState(() => _typeCol = v!)),
-                    const SizedBox(height: 8),
-                    _colDropdown('Symbol Column', _symbolCol, (v) => setState(() => _symbolCol = v), nullable: true),
-                    const SizedBox(height: 8),
-                    _colDropdown('Quantity Column', _qtyCol, (v) => setState(() => _qtyCol = v), nullable: true),
-                    const SizedBox(height: 8),
-                    _colDropdown('Unit Price Column', _priceCol, (v) => setState(() => _priceCol = v), nullable: true),
-                    const SizedBox(height: 8),
-                    _colDropdown('Total Amount Column', _amtCol, (v) => setState(() => _amtCol = v), nullable: true),
-                    const SizedBox(height: 8),
-                    _colDropdown('Currency Column', _curCol, (v) => setState(() => _curCol = v), nullable: true),
-                    const SizedBox(height: 8),
-                    _colDropdown('Fee Column', _feeCol, (v) => setState(() => _feeCol = v), nullable: true),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        onPressed: _applyGenericMapping,
-                        child: const Text('Build Preview'),
+          if (_busy) ...[
+            const SizedBox(height: 20),
+            const Center(child: CircularProgressIndicator()),
+          ],
+
+          if (_preview != null) ...[
+            const SizedBox(height: 16),
+            CashewSectionHeader(title: 'Preview (${_preview!.source.label})'),
+            CashewCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      CashewPill(
+                        label: '${_preview!.newRows.length} New',
+                        color: pColors.gain,
                       ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-
-            if (_busy) ...[
-              const SizedBox(height: 20),
-              const Center(child: CircularProgressIndicator()),
-            ],
-
-            // Import Preview & Deduplication Summary
-            if (_preview != null) ...[
-              const SizedBox(height: 18),
-              CashewSectionHeader(title: 'Preview (${_preview!.source.label})'),
-              CashewCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
+                      CashewPill(
+                        label: '${_preview!.duplicateCount} Duplicates Skipped',
+                        color: pColors.upcoming,
+                      ),
+                      if (_preview!.warnings.isNotEmpty)
                         CashewPill(
-                          label: '${_preview!.newRows.length} New',
-                          color: pColors.gain,
+                          label: '${_preview!.warnings.length} Warnings',
+                          color: pColors.warning,
                         ),
-                        CashewPill(
-                          label: '${_preview!.duplicateCount} Duplicates Skipped',
-                          color: pColors.upcoming,
-                        ),
-                        if (_preview!.warnings.isNotEmpty)
-                          CashewPill(
-                            label: '${_preview!.warnings.length} Warnings',
-                            color: pColors.warning,
-                          ),
-                      ],
-                    ),
-                    if (_preview!.warnings.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      for (final w in _preview!.warnings.take(4))
-                        Text('• $w',
-                            style: TextStyle(
-                                fontSize: 12, color: pColors.warning)),
                     ],
-                    const SizedBox(height: 12),
-                    for (final row in _preview!.newRows.take(25))
-                      ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          '${row.activityType.label}${row.symbol != null ? ' ${row.symbol}' : ''}'
-                          '${row.counterpartySymbol != null ? ' → ${row.counterpartySymbol}' : ''}',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        subtitle: Text(
-                          '${DateFormat('yyyy-MM-dd').format(row.timestamp)}'
-                          '${(row.quantity ?? Decimal.zero) > Decimal.zero ? ' · Qty ${DecimalUtils.formatQuantity(row.quantity!)}' : ''}',
-                        ),
-                        trailing: Text(
-                          DecimalUtils.formatCurrency(
-                            row.cashAmount ?? Decimal.zero,
-                            row.currency,
-                          ),
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
+                  ),
+                  const SizedBox(height: 10),
+                  for (final row in _preview!.newRows.take(25))
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        '${row.activityType.label}${row.symbol != null ? ' ${row.symbol}' : ''}',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
-                    if (_preview!.newRows.length > 25)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Text(
-                          '...and ${_preview!.newRows.length - 25} more rows',
-                          style: TextStyle(color: pColors.textMuted),
-                        ),
+                      subtitle: Text(
+                        '${DateFormat('yyyy-MM-dd').format(row.timestamp)}'
+                        '${(row.quantity ?? Decimal.zero) > Decimal.zero ? ' · Qty ${DecimalUtils.formatQuantity(row.quantity!)}' : ''}',
                       ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        onPressed:
-                            (_busy || _preview!.newRows.isEmpty) ? null : _commitPreview,
-                        icon: const Icon(Icons.check_circle_rounded),
-                        label: Text(
-                          'Import ${_preview!.newRows.length} Activities',
+                      trailing: Text(
+                        DecimalUtils.formatCurrency(
+                          row.cashAmount ?? Decimal.zero,
+                          row.currency,
                         ),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                     ),
-                  ],
-                ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: (_busy || _preview!.newRows.isEmpty)
+                          ? null
+                          : _commitPreview,
+                      icon: const Icon(Icons.check_circle_rounded),
+                      label: Text('Import ${_preview!.newRows.length} Activities'),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ],
         ],
       ),

@@ -206,64 +206,17 @@ class _AccountEditorSheetState extends ConsumerState<_AccountEditorSheet> {
               }).toList(),
             ),
             const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _currency,
-                    decoration: const InputDecoration(labelText: 'Default Currency'),
-                    items: Currencies.popularCodes
-                        .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) setState(() => _currency = v);
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: _taxCtrl,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                      labelText: 'Default Div Tax %',
-                      suffixText: '%',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            DropdownButtonFormField<CostBasisMethod>(
-              initialValue: _costBasis,
-              decoration: const InputDecoration(labelText: 'Cost Basis Method'),
-              items: CostBasisMethod.values
-                  .map((m) => DropdownMenuItem(value: m, child: Text(m.label)))
+            DropdownButtonFormField<String>(
+              initialValue: _currency,
+              decoration: const InputDecoration(labelText: 'Default Currency'),
+              items: Currencies.popularCodes
+                  .map((c) => DropdownMenuItem(value: c, child: Text(c)))
                   .toList(),
               onChanged: (v) {
-                if (v != null) setState(() => _costBasis = v);
+                if (v != null) setState(() => _currency = v);
               },
             ),
             const SizedBox(height: 14),
-            DropdownButtonFormField<DividendBehavior>(
-              initialValue: _dividendBehavior,
-              decoration: const InputDecoration(labelText: 'Auto-Dividend Behavior'),
-              items: DividendBehavior.values
-                  .map((b) => DropdownMenuItem(value: b, child: Text(b.label)))
-                  .toList(),
-              onChanged: (v) {
-                if (v != null) setState(() => _dividendBehavior = v);
-              },
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Default DRIP (Reinvest Dividends)'),
-              subtitle: const Text('Automatically reinvest dividend payouts into shares'),
-              value: _defaultDrip,
-              onChanged: (v) => setState(() => _defaultDrip = v),
-            ),
-            const SizedBox(height: 8),
             const Text('Accent Color', style: TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             Wrap(
@@ -322,37 +275,91 @@ class _AccountEditorSheetState extends ConsumerState<_AccountEditorSheet> {
                 },
               ),
             ),
-            if (categories.isNotEmpty) ...[
-              const SizedBox(height: 14),
-              const Text('Account Categories / Tags',
-                  style: TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: categories.map((cat) {
-                  final sel = _selectedCategoryIds.contains(cat.id);
-                  return CategoryChipBadge(
-                    name: cat.name,
-                    iconName: cat.iconName,
-                    color: Color(cat.colorValue),
-                    selected: sel,
-                    onTap: () => setState(() {
-                      if (sel) {
-                        _selectedCategoryIds.remove(cat.id);
-                      } else {
-                        _selectedCategoryIds.add(cat.id);
-                      }
-                    }),
-                  );
-                }).toList(),
+            const SizedBox(height: 10),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text(
+                'Advanced Options (Cost Basis, Dividends, Tags)',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
               ),
-            ],
-            const SizedBox(height: 14),
-            TextField(
-              controller: _notesCtrl,
-              decoration: const InputDecoration(labelText: 'Notes (optional)'),
-              maxLines: 2,
+              children: [
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _taxCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Default Dividend Tax %',
+                    suffixText: '%',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<CostBasisMethod>(
+                  initialValue: _costBasis,
+                  decoration:
+                      const InputDecoration(labelText: 'Cost Basis Method'),
+                  items: CostBasisMethod.values
+                      .map((m) =>
+                          DropdownMenuItem(value: m, child: Text(m.label)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _costBasis = v);
+                  },
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<DividendBehavior>(
+                  initialValue: _dividendBehavior,
+                  decoration: const InputDecoration(
+                      labelText: 'Auto-Dividend Behavior'),
+                  items: DividendBehavior.values
+                      .map((b) =>
+                          DropdownMenuItem(value: b, child: Text(b.label)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _dividendBehavior = v);
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Default DRIP (Reinvest Dividends)'),
+                  value: _defaultDrip,
+                  onChanged: (v) => setState(() => _defaultDrip = v),
+                ),
+                if (categories.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: categories.map((cat) {
+                        final sel = _selectedCategoryIds.contains(cat.id);
+                        return CategoryChipBadge(
+                          name: cat.name,
+                          iconName: cat.iconName,
+                          color: Color(cat.colorValue),
+                          selected: sel,
+                          onTap: () => setState(() {
+                            if (sel) {
+                              _selectedCategoryIds.remove(cat.id);
+                            } else {
+                              _selectedCategoryIds.add(cat.id);
+                            }
+                          }),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _notesCtrl,
+                  decoration:
+                      const InputDecoration(labelText: 'Notes (optional)'),
+                  maxLines: 2,
+                ),
+                const SizedBox(height: 8),
+              ],
             ),
             const SizedBox(height: 18),
             SizedBox(

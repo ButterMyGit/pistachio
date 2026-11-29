@@ -109,8 +109,15 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                 const SizedBox(height: 12),
                 SizedBox(
                   height: 190,
-                  child: netWorthAsync.when(
-                    data: (series) {
+                  child: Builder(
+                    builder: (_) {
+                      final series = netWorthAsync.valueOrNull;
+                      if (series == null) {
+                        if (netWorthAsync.isLoading) {
+                          return const Center(child: CircularProgressIndicator());
+                        }
+                        return const SizedBox.shrink();
+                      }
                       if (series.points.length < 2 || settings.privacyMode) {
                         return Center(
                           child: Text(
@@ -134,6 +141,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                         ));
                       }
                       return LineChart(
+                        duration: Duration.zero,
                         LineChartData(
                           gridData: FlGridData(
                             show: true,
@@ -195,9 +203,6 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                         ),
                       );
                     },
-                    loading: () =>
-                        const Center(child: CircularProgressIndicator()),
-                    error: (e, _) => Center(child: Text('$e')),
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -234,80 +239,80 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
           ),
           const SizedBox(height: 12),
 
-          // 2. Return & FX Decomposition Metrics Grid
-          netWorthAsync.when(
-            data: (series) => GridView.count(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              crossAxisCount: 2,
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 2.35,
-              children: [
-                _MetricTile(
-                  label: 'TWR (${selectedRange.label})',
-                  value: DecimalUtils.formatPercent(series.twrPercent),
-                  color: series.twrPercent >= Decimal.zero
-                      ? pColors.gain
-                      : pColors.loss,
-                ),
-                _MetricTile(
-                  label: 'XIRR (Annualized)',
-                  value: DecimalUtils.formatPercent(series.xirrPercent),
-                  color: series.xirrPercent >= Decimal.zero
-                      ? pColors.gain
-                      : pColors.loss,
-                ),
-                _MetricTile(
-                  label: 'Asset Price P&L',
-                  value: DecimalUtils.formatCurrency(
-                    portfolio.totalAssetReturnBase,
-                    settings.baseCurrency,
-                    showSign: true,
-                    privacyMode: settings.privacyMode,
+          // 2. Return & FX Decomposition Metrics Grid (no flicker on reload!)
+          if (netWorthAsync.valueOrNull != null)
+            Builder(builder: (_) {
+              final series = netWorthAsync.valueOrNull!;
+              return GridView.count(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                crossAxisCount: 2,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 2.35,
+                children: [
+                  _MetricTile(
+                    label: 'TWR (${selectedRange.label})',
+                    value: DecimalUtils.formatPercent(series.twrPercent),
+                    color: series.twrPercent >= Decimal.zero
+                        ? pColors.gain
+                        : pColors.loss,
                   ),
-                  color: portfolio.totalAssetReturnBase >= Decimal.zero
-                      ? pColors.gain
-                      : pColors.loss,
-                ),
-                _MetricTile(
-                  label: 'FX Currency Impact',
-                  value: DecimalUtils.formatCurrency(
-                    portfolio.totalFxImpactBase,
-                    settings.baseCurrency,
-                    showSign: true,
-                    privacyMode: settings.privacyMode,
+                  _MetricTile(
+                    label: 'XIRR (Annualized)',
+                    value: DecimalUtils.formatPercent(series.xirrPercent),
+                    color: series.xirrPercent >= Decimal.zero
+                        ? pColors.gain
+                        : pColors.loss,
                   ),
-                  color: portfolio.totalFxImpactBase >= Decimal.zero
-                      ? pColors.upcoming
-                      : pColors.warning,
-                ),
-                _MetricTile(
-                  label: 'Realized P&L',
-                  value: DecimalUtils.formatCurrency(
-                    portfolio.totalRealizedGainBase,
-                    settings.baseCurrency,
-                    showSign: true,
-                    privacyMode: settings.privacyMode,
+                  _MetricTile(
+                    label: 'Asset Price P&L',
+                    value: DecimalUtils.formatCurrency(
+                      portfolio.totalAssetReturnBase,
+                      settings.baseCurrency,
+                      showSign: true,
+                      privacyMode: settings.privacyMode,
+                    ),
+                    color: portfolio.totalAssetReturnBase >= Decimal.zero
+                        ? pColors.gain
+                        : pColors.loss,
                   ),
-                  color: portfolio.totalRealizedGainBase >= Decimal.zero
-                      ? pColors.gain
-                      : pColors.loss,
-                ),
-                _MetricTile(
-                  label: 'Dividends & Interest',
-                  value: DecimalUtils.formatCurrency(
-                    portfolio.totalDividendsBase,
-                    settings.baseCurrency,
-                    privacyMode: settings.privacyMode,
+                  _MetricTile(
+                    label: 'FX Currency Impact',
+                    value: DecimalUtils.formatCurrency(
+                      portfolio.totalFxImpactBase,
+                      settings.baseCurrency,
+                      showSign: true,
+                      privacyMode: settings.privacyMode,
+                    ),
+                    color: portfolio.totalFxImpactBase >= Decimal.zero
+                        ? pColors.upcoming
+                        : pColors.warning,
                   ),
-                  color: pColors.gain,
-                ),
-              ],
-            ),
-            loading: () => const SizedBox.shrink(),
-            error: (_, __) => const SizedBox.shrink(),
-          ),
+                  _MetricTile(
+                    label: 'Realized P&L',
+                    value: DecimalUtils.formatCurrency(
+                      portfolio.totalRealizedGainBase,
+                      settings.baseCurrency,
+                      showSign: true,
+                      privacyMode: settings.privacyMode,
+                    ),
+                    color: portfolio.totalRealizedGainBase >= Decimal.zero
+                        ? pColors.gain
+                        : pColors.loss,
+                  ),
+                  _MetricTile(
+                    label: 'Dividends & Interest',
+                    value: DecimalUtils.formatCurrency(
+                      portfolio.totalDividendsBase,
+                      settings.baseCurrency,
+                      privacyMode: settings.privacyMode,
+                    ),
+                    color: pColors.gain,
+                  ),
+                ],
+              );
+            }),
           const SizedBox(height: 18),
 
           // 3. Financial Sector Breakdown (with ETF Look-Through Toggle)

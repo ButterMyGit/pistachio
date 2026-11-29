@@ -951,6 +951,11 @@ class MarketDataService {
     final allDivs = <DividendEvent>[];
     final allSplits = <SplitEvent>[];
 
+    // Fetch all network data into memory first so we commit ONE atomic Drift
+    // transaction at the end (prevents chart flickering during price refreshes!).
+    final fetchedQuotes = <({Asset asset, QuoteFetchResult result})>[];
+    final fetchedSectors = <({String assetId, String? sector, Map<String, double>? weights})>[];
+
     for (final asset in assetsToFetch) {
       final result = await fetchAssetMarketData(
         asset,
@@ -960,64 +965,82 @@ class MarketDataService {
         failed.add(asset.symbol);
         continue;
       }
+      fetchedQuotes.add((asset: asset, result: result));
+      updated.add(asset.symbol);
+      allDivs.addAll(result.dividends);
+      allSplits.addAll(result.splits);
 
-      final changePct = result.previousClose > Decimal.zero
-          ? DecimalUtils.percent(
-              result.price - result.previousClose,
-              result.previousClose,
-            )
-          : Decimal.zero;
-
-      await db.into(db.priceQuotes).insertOnConflictUpdate(
-            PriceQuotesCompanion.insert(
-              symbol: asset.symbol.toUpperCase(),
-              currency: Value(result.currency),
-              price: DecimalUtils.toDbString(result.price),
-              previousClose: Value(DecimalUtils.toDbString(result.previousClose)),
-              changePercent: Value(DecimalUtils.toDbString(changePct)),
-              source: Value(result.source),
-              updatedAt: Value(DateTime.now()),
-            ),
-          );
-
-      if (result.history.isNotEmpty) {
-        await db.batch((batch) {
-          for (final h in result.history.entries) {
-            batch.insert(
-              db.historicalPrices,
-              HistoricalPricesCompanion.insert(
-                symbol: asset.symbol.toUpperCase(),
-                dateKey: h.key,
-                closePrice: DecimalUtils.toDbString(h.value),
-                currency: Value(result.currency),
-                source: Value(result.source),
-              ),
-              mode: InsertMode.insertOrReplace,
-            );
-          }
-        });
-      }
-
-      // Enrich missing sector / ETF look-through weights unless manually overridden
       if (!asset.manualSectorOverride &&
           AssetClass.fromDb(asset.assetClass) == AssetClass.equity &&
           (asset.sector.isEmpty && asset.sectorWeightsJson == null)) {
         final meta = await fetchSectorMetadata(asset.symbol);
         if (meta.sector != null || meta.etfWeights != null) {
-          await (db.update(db.assets)..where((t) => t.id.equals(asset.id))).write(
+          fetchedSectors.add((
+            assetId: asset.id,
+            sector: meta.sector,
+            weights: meta.etfWeights,
+          ));
+        }
+      }
+    }
+
+    if (fetchedQuotes.isNotEmpty || fetchedSectors.isNotEmpty) {
+      await db.transaction(() async {
+        for (final item in fetchedQuotes) {
+          final asset = item.asset;
+          final result = item.result;
+          final changePct = result.previousClose > Decimal.zero
+              ? DecimalUtils.percent(
+                  result.price - result.previousClose,
+                  result.previousClose,
+                )
+              : Decimal.zero;
+
+          await db.into(db.priceQuotes).insertOnConflictUpdate(
+                PriceQuotesCompanion.insert(
+                  symbol: asset.symbol.toUpperCase(),
+                  currency: Value(result.currency),
+                  price: DecimalUtils.toDbString(result.price),
+                  previousClose:
+                      Value(DecimalUtils.toDbString(result.previousClose)),
+                  changePercent: Value(DecimalUtils.toDbString(changePct)),
+                  source: Value(result.source),
+                  updatedAt: Value(DateTime.now()),
+                ),
+              );
+
+          if (result.history.isNotEmpty) {
+            await db.batch((batch) {
+              for (final h in result.history.entries) {
+                batch.insert(
+                  db.historicalPrices,
+                  HistoricalPricesCompanion.insert(
+                    symbol: asset.symbol.toUpperCase(),
+                    dateKey: h.key,
+                    closePrice: DecimalUtils.toDbString(h.value),
+                    currency: Value(result.currency),
+                    source: Value(result.source),
+                  ),
+                  mode: InsertMode.insertOrReplace,
+                );
+              }
+            });
+          }
+        }
+
+        for (final s in fetchedSectors) {
+          await (db.update(db.assets)..where((t) => t.id.equals(s.assetId)))
+              .write(
             AssetsCompanion(
-              sector: meta.sector != null ? Value(meta.sector!) : const Value.absent(),
-              sectorWeightsJson: meta.etfWeights != null
-                  ? Value(jsonEncode(meta.etfWeights))
+              sector:
+                  s.sector != null ? Value(s.sector!) : const Value.absent(),
+              sectorWeightsJson: s.weights != null
+                  ? Value(jsonEncode(s.weights))
                   : const Value.absent(),
             ),
           );
         }
-      }
-
-      updated.add(asset.symbol);
-      allDivs.addAll(result.dividends);
-      allSplits.addAll(result.splits);
+      });
     }
 
     return RefreshReport(

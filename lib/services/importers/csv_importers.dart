@@ -196,6 +196,25 @@ class CsvImporters {
     final feeCol = col('fee');
     final amtCol = col('amount');
 
+    // First pass: collect raw rows so we can:
+    //  1) use the "as of" effective trade date ("08/11/2026 as of 08/10/2026" -> 08/10/2026)
+    //  2) deduplicate paired "Reinvest Dividend"/"Qual Div Reinvest" + "Reinvest Shares" into 1 DRIP
+    //  3) convert Schwab's Stock Split added-shares quantity into an exact split multiplier!
+    final rawEntries = <({
+      int lineNum,
+      DateTime ts,
+      String actionRaw,
+      String action,
+      String symbol,
+      String desc,
+      Decimal qty,
+      Decimal price,
+      Decimal fee,
+      Decimal rawAmt,
+    })>[];
+
+    final reinvestShareKeys = <String>{};
+
     for (var i = headerIdx + 1; i < table.length; i++) {
       final r = table[i];
       if (r.isEmpty) continue;
@@ -205,9 +224,10 @@ class CsvImporters {
         continue;
       }
 
-      // Schwab dates can be "05/12/2025 as of 05/10/2025"
-      final cleanDateStr = dateStr.split(' as of ').first.trim();
-      final ts = _parseDate(cleanDateStr);
+      // Prefer the "as of" effective date when Schwab posts delayed settlement dates
+      final parts = dateStr.split(' as of ');
+      final effectiveDateStr = parts.length > 1 ? parts.last.trim() : parts.first.trim();
+      final ts = _parseDate(effectiveDateStr);
       if (ts == null) {
         warnings.add('Row ${i + 1}: Unrecognized date "$dateStr"');
         continue;
@@ -221,7 +241,53 @@ class CsvImporters {
       final price = DecimalUtils.parse(_cell(r, priceCol)).abs();
       final fee = DecimalUtils.parse(_cell(r, feeCol)).abs();
       final rawAmt = DecimalUtils.parse(_cell(r, amtCol));
+
+      if (action.contains('reinvest shares') && symbol.isNotEmpty) {
+        final k = '${ts.toIso8601String().substring(0, 10)}|$symbol|${DecimalUtils.quantizeCash(rawAmt.abs(), 'USD')}';
+        reinvestShareKeys.add(k);
+      }
+
+      rawEntries.add((
+        lineNum: i + 1,
+        ts: ts,
+        actionRaw: actionRaw,
+        action: action,
+        symbol: symbol,
+        desc: desc,
+        qty: qty,
+        price: price,
+        fee: fee,
+        rawAmt: rawAmt,
+      ));
+    }
+
+    // Sort chronologically so running share quantities are exact when resolving Schwab splits!
+    rawEntries.sort((a, b) => a.ts.compareTo(b.ts));
+    final runningShares = <String, Decimal>{};
+
+    for (final e in rawEntries) {
+      final actionRaw = e.actionRaw;
+      final action = e.action;
+      final symbol = e.symbol;
+      final desc = e.desc;
+      final qty = e.qty;
+      final price = e.price;
+      final fee = e.fee;
+      final rawAmt = e.rawAmt;
       final absAmt = rawAmt.abs();
+      final ts = e.ts;
+
+      // Skip the cash-credit twin of a paired DRIP ("Reinvest Dividend" / "Qual Div Reinvest")
+      // when a matching "Reinvest Shares" row exists for the same day/symbol/amount!
+      if ((action.contains('reinvest dividend') ||
+              action.contains('qual div reinvest')) &&
+          qty == Decimal.zero &&
+          symbol.isNotEmpty) {
+        final k = '${ts.toIso8601String().substring(0, 10)}|$symbol|${DecimalUtils.quantizeCash(absAmt, 'USD')}';
+        if (reinvestShareKeys.contains(k)) {
+          continue;
+        }
+      }
 
       ActivityType? type;
       var isDrip = false;
@@ -234,18 +300,9 @@ class CsvImporters {
       } else if (action.contains('reinvest shares')) {
         type = ActivityType.dividend;
         isDrip = true;
-      } else if (action.contains('reinvest dividend')) {
-        // Schwab logs both "Reinvest Dividend" (cash credit) and "Reinvest Shares" (buy);
-        // skip the paired "Reinvest Dividend" if we process "Reinvest Shares" as DRIP,
-        // or treat as cash dividend if quantity == 0.
-        if (qty == Decimal.zero) {
-          type = ActivityType.dividend;
-          isDrip = false;
-        } else {
-          type = ActivityType.dividend;
-          isDrip = true;
-        }
-      } else if (action.contains('dividend') || action.contains('div')) {
+      } else if (action.contains('dividend') ||
+          action.contains('div') ||
+          action.contains('qual div reinvest')) {
         type = ActivityType.dividend;
       } else if (action.contains('interest')) {
         type = ActivityType.interest;
@@ -274,7 +331,7 @@ class CsvImporters {
       } else if (action.contains('credit') || action.contains('promo')) {
         type = ActivityType.credit;
       } else {
-        warnings.add('Row ${i + 1}: Skipped unsupported Schwab action "$actionRaw"');
+        warnings.add('Row ${e.lineNum}: Skipped unsupported Schwab action "$actionRaw"');
         continue;
       }
 
@@ -286,13 +343,31 @@ class CsvImporters {
         cashAmount = absAmt + fee;
       }
 
-      final effectiveQty =
+      var effectiveQty =
           (type == ActivityType.buy || type == ActivityType.sell) &&
                   qty == Decimal.zero &&
                   price > Decimal.zero &&
                   cashAmount > Decimal.zero
               ? DecimalUtils.div(cashAmount, price, scale: 8)
               : qty;
+
+      // Schwab logs Stock Split Quantity as ADDITIONAL shares issued (e.g. +0.76 on 0.152 held -> 6:1 split).
+      if (type == ActivityType.split && symbol.isNotEmpty && qty > Decimal.zero) {
+        final heldBefore = runningShares[symbol] ?? Decimal.zero;
+        if (heldBefore > Decimal.zero) {
+          effectiveQty = DecimalUtils.div(heldBefore + qty, heldBefore, scale: 6);
+          runningShares[symbol] = heldBefore + qty;
+        }
+      } else if (symbol.isNotEmpty && effectiveQty > Decimal.zero) {
+        if (type == ActivityType.buy ||
+            (type == ActivityType.dividend && isDrip) ||
+            type == ActivityType.transferExternalIn) {
+          runningShares[symbol] = (runningShares[symbol] ?? Decimal.zero) + effectiveQty;
+        } else if (type == ActivityType.sell ||
+            type == ActivityType.transferExternalOut) {
+          runningShares[symbol] = (runningShares[symbol] ?? Decimal.zero) - effectiveQty;
+        }
+      }
 
       final hash = ImportUtils.computeDedupeHash(
         source: ImportSource.schwabCsv.dbValue,

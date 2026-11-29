@@ -233,43 +233,40 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
     final pColors = PistachioColors.of(context);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('More & Settings')),
+      appBar: AppBar(title: const Text('More')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 100),
         children: [
-          // Quick Action Cards
+          // 1. Primary Import Card
           CashewCard(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Column(
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const ImportScreen()),
+            ),
+            child: Row(
               children: [
-                ListTile(
-                  leading: CashewIcons.badge('folder.png',
-                      color: const Color(0xFF42A5F5), size: 40),
-                  title: const Text('Import Data (Schwab, Robinhood, Kraken)',
-                      style: TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: const Text('CSV/TSV files & read-only Kraken API'),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const ImportScreen()),
+                CashewIcons.badge('folder.png',
+                    color: const Color(0xFF42A5F5), size: 44),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Import Portfolio Data',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w700, fontSize: 15.5)),
+                      Text('Wealthfolio ZIP, Schwab, Robinhood & Kraken',
+                          style: TextStyle(fontSize: 12.5)),
+                    ],
                   ),
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: CashewIcons.badge('clock.png',
-                      color: pColors.upcoming, size: 40),
-                  title: const Text('Pending Dividends & Splits',
-                      style: TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text('${pending.length} awaiting confirmation'),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => showPendingActionsSheet(context),
-                ),
+                const Icon(Icons.chevron_right_rounded),
               ],
             ),
           ),
           const SizedBox(height: 16),
 
-          // Accounts Section
+          // 2. Accounts
           CashewSectionHeader(
             title: 'Accounts (${accounts.length})',
             actionLabel: '+ Add',
@@ -286,8 +283,7 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
                             color: Color(a.colorValue), size: 38),
                         title: Text(a.name,
                             style: const TextStyle(fontWeight: FontWeight.w700)),
-                        subtitle: Text(
-                            '${a.defaultCurrency} · ${a.costBasisMethod.toUpperCase()}'),
+                        subtitle: Text(a.defaultCurrency),
                         trailing: const Icon(Icons.chevron_right_rounded),
                         onTap: () => Navigator.push(
                           context,
@@ -301,33 +297,148 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
           ),
           const SizedBox(height: 16),
 
-          // Custom Categories / Tags
-          CashewSectionHeader(
-            title: 'Categories & Tags',
-            actionLabel: '+ Add',
-            onAction: () => showCategoryEditorSheet(context),
-          ),
+          // 3. Backup & Restore
+          const CashewSectionHeader(title: 'Backup & Restore'),
           CashewCard(
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: categories
-                  .map((c) => CategoryChipBadge(
-                        name: c.name,
-                        iconName: c.iconName,
-                        color: Color(c.colorValue),
-                        onTap: () => showCategoryEditorSheet(context, existing: c),
-                      ))
-                  .toList(),
+            child: Column(
+              children: [
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.restore_rounded),
+                  title: const Text('Restore Pistachio Backup (.sqlite)'),
+                  subtitle: const Text('Load a ready-made or saved database'),
+                  onTap: _restoreLocalSqlite,
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.save_alt_rounded),
+                  title: const Text('Export Local Backup (.sqlite)'),
+                  onTap: _exportSqlite,
+                ),
+                const Divider(),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.cloud_upload_rounded),
+                  title: const Text('Backup to Google Drive'),
+                  trailing: _syncBusy
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : null,
+                  onTap: _syncBusy ? null : _uploadGoogleDrive,
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.cloud_download_rounded),
+                  title: const Text('Restore from Google Drive'),
+                  onTap: _syncBusy ? null : _restoreGoogleDrive,
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 16),
 
-          // Appearance (Cashew Theme Controls)
-          const CashewSectionHeader(title: 'Cashew Appearance'),
+          // 4. Clean Appearance & Privacy
+          const CashewSectionHeader(title: 'Theme & Privacy'),
           CashewCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SegmentedButton<ThemeMode>(
+                  segments: const [
+                    ButtonSegment(value: ThemeMode.system, label: Text('System')),
+                    ButtonSegment(value: ThemeMode.light, label: Text('Light')),
+                    ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
+                  ],
+                  selected: {settings.themeMode},
+                  onSelectionChanged: (s) => ref
+                      .read(appSettingsProvider.notifier)
+                      .update(settings.copyWith(themeMode: s.first)),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: PistachioPalettes.accentColors.map((c) {
+                    final sel = c.toARGB32() == settings.accentColorValue;
+                    return GestureDetector(
+                      onTap: () => ref.read(appSettingsProvider.notifier).update(
+                            settings.copyWith(accentColorValue: c.toARGB32()),
+                          ),
+                      child: Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: c,
+                          shape: BoxShape.circle,
+                          border: sel
+                              ? Border.all(
+                                  color: Theme.of(context).colorScheme.onSurface,
+                                  width: 3,
+                                )
+                              : null,
+                        ),
+                        child: sel
+                            ? const Icon(Icons.check_rounded,
+                                color: Colors.white, size: 16)
+                            : null,
+                      ),
+                    );
+                  }).toList(),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('AMOLED Black Dark Mode'),
+                  value: settings.amoledDark,
+                  onChanged: (v) => ref
+                      .read(appSettingsProvider.notifier)
+                      .update(settings.copyWith(amoledDark: v)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Privacy Blur Mode'),
+                  value: settings.privacyMode,
+                  onChanged: (v) => ref
+                      .read(appSettingsProvider.notifier)
+                      .update(settings.copyWith(privacyMode: v)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Biometric / PIN Lock'),
+                  value: settings.biometricLock,
+                  onChanged: (v) async {
+                    if (v) {
+                      final auth = LocalAuthentication();
+                      final can = await auth.canCheckBiometrics ||
+                          await auth.isDeviceSupported();
+                      if (!can && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                              content: Text(
+                                  'No biometric or device PIN enrolled.')),
+                        );
+                        return;
+                      }
+                    }
+                    await ref
+                        .read(appSettingsProvider.notifier)
+                        .update(settings.copyWith(biometricLock: v));
+                  },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // 5. Advanced Settings (tucked neatly out of the way!)
+          CashewCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('Advanced Settings',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
               children: [
                 DropdownButtonFormField<String>(
                   initialValue: settings.baseCurrency,
@@ -349,147 +460,20 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
                     }
                   },
                 ),
-                const SizedBox(height: 12),
-                SegmentedButton<ThemeMode>(
-                  segments: const [
-                    ButtonSegment(value: ThemeMode.system, label: Text('System')),
-                    ButtonSegment(value: ThemeMode.light, label: Text('Light')),
-                    ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
-                  ],
-                  selected: {settings.themeMode},
-                  onSelectionChanged: (s) => ref
-                      .read(appSettingsProvider.notifier)
-                      .update(settings.copyWith(themeMode: s.first)),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Material You Pastel Surfaces'),
-                  value: settings.materialYou,
-                  onChanged: (v) => ref
-                      .read(appSettingsProvider.notifier)
-                      .update(settings.copyWith(materialYou: v)),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('AMOLED Pitch Black Dark Mode'),
-                  value: settings.amoledDark,
-                  onChanged: (v) => ref
-                      .read(appSettingsProvider.notifier)
-                      .update(settings.copyWith(amoledDark: v)),
-                ),
-                const SizedBox(height: 6),
-                const Text('Accent Color',
-                    style: TextStyle(fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: PistachioPalettes.accentColors.map((c) {
-                    final sel = c.toARGB32() == settings.accentColorValue;
-                    return GestureDetector(
-                      onTap: () => ref.read(appSettingsProvider.notifier).update(
-                            settings.copyWith(accentColorValue: c.toARGB32()),
-                          ),
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: c,
-                          shape: BoxShape.circle,
-                          border: sel
-                              ? Border.all(
-                                  color: Theme.of(context).colorScheme.onSurface,
-                                  width: 3,
-                                )
-                              : null,
-                        ),
-                        child: sel
-                            ? const Icon(Icons.check_rounded,
-                                color: Colors.white, size: 17)
-                            : null,
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // Security & Privacy
-          const CashewSectionHeader(title: 'Security & Privacy'),
-          CashewCard(
-            child: Column(
-              children: [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Privacy Blur Mode'),
-                  subtitle: const Text('Mask all monetary balances across the app'),
-                  value: settings.privacyMode,
-                  onChanged: (v) => ref
-                      .read(appSettingsProvider.notifier)
-                      .update(settings.copyWith(privacyMode: v)),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Biometric / Device PIN Lock'),
-                  subtitle: const Text('Require unlock when opening Pistachio'),
-                  value: settings.biometricLock,
-                  onChanged: (v) async {
-                    if (v) {
-                      final auth = LocalAuthentication();
-                      final can = await auth.canCheckBiometrics ||
-                          await auth.isDeviceSupported();
-                      if (!can && context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                              content: Text(
-                                  'No biometric or device PIN enrolled on this device.')),
-                        );
-                        return;
-                      }
-                    }
-                    await ref
-                        .read(appSettingsProvider.notifier)
-                        .update(settings.copyWith(biometricLock: v));
-                  },
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // Backup & Google Drive Sync
-          const CashewSectionHeader(title: 'Local Backup & Google Drive Sync'),
-          CashewCard(
-            child: Column(
-              children: [
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.cloud_upload_rounded),
-                  title: const Text('Backup to Google Drive'),
-                  subtitle: const Text('Upload encrypted AppData SQLite snapshot'),
-                  trailing: _syncBusy
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : null,
-                  onTap: _syncBusy ? null : _uploadGoogleDrive,
+                  leading: const Icon(Icons.auto_awesome_rounded),
+                  title: const Text('Pending Dividends & Splits'),
+                  trailing: Text('${pending.length}'),
+                  onTap: () => showPendingActionsSheet(context),
                 ),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.cloud_download_rounded),
-                  title: const Text('Restore from Google Drive'),
-                  onTap: _syncBusy ? null : _restoreGoogleDrive,
-                ),
-                const Divider(),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.save_alt_rounded),
-                  title: const Text('Export Local SQLite Backup'),
-                  onTap: _exportSqlite,
+                  leading: const Icon(Icons.label_outline_rounded),
+                  title: const Text('Manage Categories & Tags'),
+                  trailing: Text('${categories.length}'),
+                  onTap: () => showCategoryEditorSheet(context),
                 ),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -499,15 +483,8 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
                 ),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.restore_rounded),
-                  title: const Text('Restore Local SQLite Backup'),
-                  onTap: _restoreLocalSqlite,
-                ),
-                const Divider(),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.key_rounded),
-                  title: const Text('Market Data API Keys (Optional Fallbacks)'),
+                  title: const Text('Optional Market Data API Keys'),
                   onTap: _showApiKeysDialog,
                 ),
               ],

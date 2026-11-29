@@ -79,6 +79,8 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
   bool _isDrip = false;
   MetalWeightUnit _metalUnit = MetalWeightUnit.troyOz;
   bool _fetchingPrice = false;
+  bool _showMoreTypes = false;
+  bool _showDetails = false;
   final List<_FieldEdited> _editOrder = [];
   final Set<String> _selectedCategoryIds = {};
   final Set<String> _selectedLotIds = {};
@@ -579,27 +581,120 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
             ),
             const SizedBox(height: 8),
 
-            // 1. Activity Type horizontal pills
-            SizedBox(
-              height: 40,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: ActivityType.values.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (_, idx) {
-                  final t = ActivityType.values[idx];
-                  final sel = _type == t;
+            // 1. Clean 5-Action Cashew Mode Selector (Buy, Sell, Transfer, Earn, Cash) + optional More
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ChoiceChip(
+                  label: const Text('Buy'),
+                  selected: _type == ActivityType.buy,
+                  onSelected: (_) => setState(() {
+                    _type = ActivityType.buy;
+                    _editOrder.clear();
+                  }),
+                ),
+                ChoiceChip(
+                  label: const Text('Sell'),
+                  selected: _type == ActivityType.sell,
+                  onSelected: (_) => setState(() {
+                    _type = ActivityType.sell;
+                    _editOrder.clear();
+                  }),
+                ),
+                ChoiceChip(
+                  label: const Text('Transfer'),
+                  selected: _type == ActivityType.transferInternal,
+                  onSelected: (_) => setState(() {
+                    _type = ActivityType.transferInternal;
+                    _editOrder.clear();
+                  }),
+                ),
+                ChoiceChip(
+                  label: const Text('Earn'),
+                  selected: _type == ActivityType.dividend ||
+                      _type == ActivityType.interest,
+                  onSelected: (_) => setState(() {
+                    _type = ActivityType.dividend;
+                    _editOrder.clear();
+                  }),
+                ),
+                ChoiceChip(
+                  label: const Text('Cash'),
+                  selected: _type == ActivityType.deposit ||
+                      _type == ActivityType.withdrawal,
+                  onSelected: (_) => setState(() {
+                    _type = ActivityType.deposit;
+                    _asset = null;
+                    _editOrder.clear();
+                  }),
+                ),
+                ActionChip(
+                  label: Text(_showMoreTypes ? 'Less ▴' : 'More ▾'),
+                  onPressed: () =>
+                      setState(() => _showMoreTypes = !_showMoreTypes),
+                ),
+              ],
+            ),
+            if (_type == ActivityType.dividend ||
+                _type == ActivityType.interest) ...[
+              const SizedBox(height: 8),
+              SegmentedButton<ActivityType>(
+                showSelectedIcon: false,
+                style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                segments: const [
+                  ButtonSegment(
+                      value: ActivityType.dividend, label: Text('Dividend')),
+                  ButtonSegment(
+                      value: ActivityType.interest,
+                      label: Text('Interest / Staking')),
+                ],
+                selected: {_type},
+                onSelectionChanged: (s) => setState(() => _type = s.first),
+              ),
+            ],
+            if (_type == ActivityType.deposit ||
+                _type == ActivityType.withdrawal) ...[
+              const SizedBox(height: 8),
+              SegmentedButton<ActivityType>(
+                showSelectedIcon: false,
+                style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                segments: const [
+                  ButtonSegment(
+                      value: ActivityType.deposit, label: Text('Deposit In')),
+                  ButtonSegment(
+                      value: ActivityType.withdrawal,
+                      label: Text('Withdraw Out')),
+                ],
+                selected: {_type},
+                onSelectionChanged: (s) => setState(() => _type = s.first),
+              ),
+            ],
+            if (_showMoreTypes) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: const [
+                  ActivityType.transferExternalIn,
+                  ActivityType.transferExternalOut,
+                  ActivityType.fundConversion,
+                  ActivityType.split,
+                  ActivityType.fee,
+                  ActivityType.tax,
+                  ActivityType.credit,
+                ].map((t) {
                   return ChoiceChip(
-                    label: Text(t.label),
-                    selected: sel,
+                    label: Text(t.label, style: const TextStyle(fontSize: 12)),
+                    selected: _type == t,
                     onSelected: (_) => setState(() {
                       _type = t;
                       _editOrder.clear();
                     }),
                   );
-                },
+                }).toList(),
               ),
-            ),
+            ],
             const SizedBox(height: 14),
 
             // 2. Account + Date row
@@ -1060,46 +1155,97 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
               ),
             ],
 
-            // 8. Fee, Tax, FX Rate per activity
-            const SizedBox(height: 12),
-            Row(
+            // 8. Collapsible Optional Details (Fee, Tax, FX, Categories, Notes)
+            const SizedBox(height: 10),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              initiallyExpanded: _showDetails ||
+                  _currency != ref.read(appSettingsProvider).baseCurrency ||
+                  _feeCtrl.text != '0' ||
+                  _taxCtrl.text != '0' ||
+                  _notesCtrl.text.isNotEmpty,
+              onExpansionChanged: (v) => _showDetails = v,
+              title: Text(
+                'Optional Details (Fee, Tax, FX, Tags, Notes)',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: pColors.textMuted,
+                ),
+              ),
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _feeCtrl,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Fee'),
-                    onChanged: (_) => setState(() {}),
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _feeCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration: const InputDecoration(labelText: 'Fee'),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _taxCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration: const InputDecoration(labelText: 'Tax'),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _fxCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration: InputDecoration(
+                          labelText:
+                              'FX → ${ref.read(appSettingsProvider).baseCurrency}',
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _taxCtrl,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Tax'),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _fxCtrl,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    decoration: InputDecoration(
-                      labelText:
-                          'FX → ${ref.read(appSettingsProvider).baseCurrency}',
+                if (categories.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: categories.map((cat) {
+                        final sel = _selectedCategoryIds.contains(cat.id);
+                        return CategoryChipBadge(
+                          name: cat.name,
+                          iconName: cat.iconName,
+                          color: Color(cat.colorValue),
+                          selected: sel,
+                          onTap: () => setState(() {
+                            if (sel) {
+                              _selectedCategoryIds.remove(cat.id);
+                            } else {
+                              _selectedCategoryIds.add(cat.id);
+                            }
+                          }),
+                        );
+                      }).toList(),
                     ),
                   ),
+                ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _notesCtrl,
+                  decoration: const InputDecoration(labelText: 'Notes (optional)'),
                 ),
+                const SizedBox(height: 6),
               ],
             ),
 
             // 9. Double-Entry Live Cash Guard Banner
-            const SizedBox(height: 14),
+            const SizedBox(height: 10),
             CashewCard(
               color: cashValidation.isValid
                   ? pColors.gain.withValues(alpha: 0.12)
@@ -1134,7 +1280,7 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
                         ),
                         if (!cashValidation.isValid)
                           const Text(
-                            'Double-entry guard prevents negative cash balances.',
+                            r'Tap below to auto-add the exact deposit so cash stays at $0.00.',
                             style: TextStyle(fontSize: 11.5),
                           ),
                       ],
@@ -1143,37 +1289,7 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
                 ],
               ),
             ),
-
-            // 10. Categories & Notes
-            if (categories.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: categories.map((cat) {
-                  final sel = _selectedCategoryIds.contains(cat.id);
-                  return CategoryChipBadge(
-                    name: cat.name,
-                    iconName: cat.iconName,
-                    color: Color(cat.colorValue),
-                    selected: sel,
-                    onTap: () => setState(() {
-                      if (sel) {
-                        _selectedCategoryIds.remove(cat.id);
-                      } else {
-                        _selectedCategoryIds.add(cat.id);
-                      }
-                    }),
-                  );
-                }).toList(),
-              ),
-            ],
-            const SizedBox(height: 12),
-            TextField(
-              controller: _notesCtrl,
-              decoration: const InputDecoration(labelText: 'Notes (optional)'),
-            ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
 
             // 11. Save buttons
             if (!cashValidation.isValid)

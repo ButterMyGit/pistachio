@@ -472,8 +472,16 @@ class _NetWorthHeroCard extends StatelessWidget {
           const SizedBox(height: 14),
           SizedBox(
             height: 112,
-            child: netWorthAsync.when(
-              data: (series) {
+            child: Builder(
+              builder: (_) {
+                // Keep the last rendered series visible during refreshes so the chart NEVER flickers!
+                final series = netWorthAsync.valueOrNull;
+                if (series == null) {
+                  if (netWorthAsync.isLoading) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  return const SizedBox.shrink();
+                }
                 if (series.points.length < 2 || settings.privacyMode) {
                   return Center(
                     child: Text(
@@ -487,13 +495,15 @@ class _NetWorthHeroCard extends StatelessWidget {
                 final spots = <FlSpot>[];
                 for (var i = 0; i < series.points.length; i++) {
                   spots.add(
-                    FlSpot(i.toDouble(), series.points[i].netWorthBase.toDouble()),
+                    FlSpot(
+                        i.toDouble(), series.points[i].netWorthBase.toDouble()),
                   );
                 }
                 final lineColor = series.periodChangeBase >= Decimal.zero
                     ? pColors.gain
                     : pColors.loss;
                 return LineChart(
+                  duration: Duration.zero,
                   LineChartData(
                     gridData: const FlGridData(show: false),
                     titlesData: const FlTitlesData(show: false),
@@ -523,8 +533,6 @@ class _NetWorthHeroCard extends StatelessWidget {
                   ),
                 );
               },
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (_, __) => const SizedBox.shrink(),
             ),
           ),
           const SizedBox(height: 10),

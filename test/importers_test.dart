@@ -1,9 +1,14 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
 import 'package:decimal/decimal.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pistachio/data/models/enums.dart';
 import 'package:pistachio/services/importers/csv_importers.dart';
 import 'package:pistachio/services/importers/import_models.dart';
 import 'package:pistachio/services/importers/kraken_api_service.dart';
+import 'package:pistachio/services/importers/wealthfolio_importer.dart';
 
 void main() {
   group('Brokerage CSV Importers & Kraken API Signing', () {
@@ -113,6 +118,68 @@ L6,RSTK1,2025-01-10 00:00:00,staking,,currency,ETH.S,0.00012000,0.00,0.03212000
         sig,
         '4/dpxb3iT4tp/ZCVEwSnEsLxx0bqyhLpdfOpc6fn7OR8+UClSV5n9E6aSS8MPtnRfp32bAb0nmbRn6H8ndwLUQ==',
       );
+    });
+
+    test('Schwab CSV deduplicates paired DRIP, uses as-of date, and resolves added-shares split', () {
+      const csv = '''
+"Date","Action","Symbol","Description","Quantity","Price","Fees & Comm","Amount"
+"09/30/2026","Reinvest Shares","VOO","VANGUARD S&P 500 ETF","0.0026","\$706.30","","-\$1.84"
+"09/30/2026","Reinvest Dividend","VOO","VANGUARD S&P 500 ETF","","","","\$1.84"
+"11/16/2026","Qual Div Reinvest","AAPL","APPLE INC","","","","\$0.01"
+"08/15/2025","Stock Split","SWPPX","SCHWAB S&P 500 INDEX","0.76","","",""
+"08/14/2025","Buy","SWPPX","SCHWAB S&P 500 INDEX","0.152","\$100.05","","-\$15.17"
+"08/15/2025 as of 08/14/2025","MoneyLink Transfer","","Bank Transfer","","","","\$15.17"
+''';
+
+      final res = CsvImporters.parseSchwabCsv(csvContent: csv, accountId: 's1');
+      // 6 CSV lines -> 5 activities (paired Reinvest Dividend merged into Reinvest Shares!)
+      expect(res.rows.length, 5);
+      final deposit = res.rows.firstWhere((r) => r.activityType == ActivityType.deposit);
+      expect(deposit.timestamp, DateTime(2025, 8, 14)); // "as of" effective date!
+      final split = res.rows.firstWhere((r) => r.activityType == ActivityType.split);
+      expect(split.quantity, Decimal.fromInt(6)); // (0.152 + 0.76) / 0.152 == 6!
+      final aaplDiv = res.rows.firstWhere((r) => r.symbol == 'AAPL');
+      expect(aaplDiv.isDrip, isFalse);
+      final vooDrip = res.rows.firstWhere((r) => r.symbol == 'VOO');
+      expect(vooDrip.isDrip, isTrue);
+    });
+
+    test('Wealthfolio ZIP importer pairs cross-account transfers and imports precious metals', () {
+      final archive = Archive();
+      void addFile(String name, String content) {
+        final bytes = utf8.encode(content);
+        archive.addFile(ArchiveFile(name, bytes.length, bytes));
+      }
+
+      addFile('accounts.csv', '''
+"id","name","accountType","group","currency","isArchived","meta"
+"acc-k","Kraken","CRYPTOCURRENCY","Brokerage","USD","false","{}"
+"acc-t","Trezor","CRYPTOCURRENCY","Cold Storage","USD","false","{}"
+''');
+      addFile('activities.csv', '''
+"id","accountId","accountName","activityType","date","assetSymbol","assetName","instrumentType","quantity","unitPrice","amount","fee","tax","currency","fxRate","sourceGroupId","comment"
+"a1","acc-k","Kraken","DEPOSIT","2025-01-01T00:00:00Z","","","","","","100","0","0","USD","1","",""
+"a2","acc-k","Kraken","BUY","2025-01-02T00:00:00Z","BTC","Bitcoin","CRYPTO","0.001","100000","100","0","0","USD","1","",""
+"a3","acc-k","Kraken","TRANSFER_OUT","2025-01-03T00:00:00Z","BTC","Bitcoin","CRYPTO","0.001","","","0","0","USD","1","wf-grp-1",""
+"a4","acc-t","Trezor","TRANSFER_IN","2025-01-03T00:00:00Z","BTC","Bitcoin","CRYPTO","0.001","","","0","0","USD","1","wf-grp-1",""
+''');
+      addFile('assets-and-liabilities.csv', '''
+"id","kind","name","currency","value","valuationDate","purchasePrice","purchaseDate","details"
+"m1","PRECIOUS_METAL","Gold Bar","USD","2500","2026-01-01","2400","2025-06-01","{""quantity"":""0.5"",""sub_type"":""gold"",""unit"":""oz""}"
+''');
+
+      final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive)!);
+      final preview = WealthfolioImporter.parseZipBytes(zipBytes);
+
+      expect(preview.accounts.length, 3); // Kraken, Trezor, Physical Gold & Metals
+      expect(preview.pairedTransfersCount, 1);
+      expect(preview.preciousMetalsCount, 1);
+      final internal = preview.activities
+          .singleWhere((a) => a.activityType == ActivityType.transferInternal);
+      expect(internal.accountExternalId, 'acc-k');
+      expect(internal.counterpartyAccountExternalId, 'acc-t');
+      expect(internal.symbol, 'BTC');
+      expect(internal.quantity, Decimal.parse('0.001'));
     });
   });
 }
