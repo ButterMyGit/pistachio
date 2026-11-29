@@ -328,7 +328,9 @@ class CsvImporters {
               ? ActivityType.deposit
               : ActivityType.withdrawal;
         }
-      } else if (action.contains('credit') || action.contains('promo')) {
+      } else if (action.contains('credit') ||
+          action.contains('promo') ||
+          action.contains('award')) {
         type = ActivityType.credit;
       } else {
         warnings.add('Row ${e.lineNum}: Skipped unsupported Schwab action "$actionRaw"');
