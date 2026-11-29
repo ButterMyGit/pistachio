@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:pistachio/state/app_providers.dart';
@@ -16,7 +17,8 @@ class AppShell extends ConsumerStatefulWidget {
   ConsumerState<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver {
+class _AppShellState extends ConsumerState<AppShell>
+    with WidgetsBindingObserver {
   int _tabIndex = 0;
   bool _unlocked = true;
   bool _checkedInitialLock = false;
@@ -95,22 +97,39 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
 
     final pages = [
       HomeScreen(onNavigateTab: (i) => setState(() => _tabIndex = i)),
-      const ActivitiesScreen(),
+      ActivitiesScreen(onOpenSettings: () => setState(() => _tabIndex = 3)),
       const AnalyticsScreen(),
       const MoreScreen(),
     ];
 
     return Scaffold(
-      body: IndexedStack(index: _tabIndex, children: pages),
+      body: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 190),
+        switchInCurve: Curves.easeOut,
+        switchOutCurve: Curves.easeIn,
+        child: KeyedSubtree(
+          key: ValueKey(_tabIndex),
+          child: pages[_tabIndex],
+        ),
+      ),
       floatingActionButton: FloatingActionButton(
-        onPressed: () => showQuickEntrySheet(context),
-        tooltip: 'Add Activity',
+        onPressed: () {
+          HapticFeedback.lightImpact();
+          showQuickEntrySheet(
+            context,
+            initialAccountId: settings.defaultAccountId,
+          );
+        },
+        tooltip: 'Add Transaction',
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         child: const Icon(Icons.add_rounded, size: 28),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tabIndex,
-        onDestinationSelected: (i) => setState(() => _tabIndex = i),
+        onDestinationSelected: (i) {
+          HapticFeedback.selectionClick();
+          setState(() => _tabIndex = i);
+        },
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.home_outlined),
@@ -120,7 +139,7 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
           NavigationDestination(
             icon: Icon(Icons.receipt_long_outlined),
             selectedIcon: Icon(Icons.receipt_long_rounded),
-            label: 'Activities',
+            label: 'Transactions',
           ),
           NavigationDestination(
             icon: Icon(Icons.pie_chart_outline_rounded),

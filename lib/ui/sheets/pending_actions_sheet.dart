@@ -55,13 +55,14 @@ class _PendingActionsSheet extends ConsumerWidget {
             const SizedBox(height: 14),
             Row(
               children: [
-                Icon(Icons.auto_awesome_rounded, color: pColors.upcoming),
+                Icon(Icons.payments_rounded, color: pColors.upcoming),
                 const SizedBox(width: 10),
-                const Text(
-                  'Pending Dividends & Splits',
-                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+                const Expanded(
+                  child: Text(
+                    'Dividends & Splits to Confirm',
+                    style: TextStyle(fontSize: 18.5, fontWeight: FontWeight.w700),
+                  ),
                 ),
-                const Spacer(),
                 IconButton(
                   onPressed: () => Navigator.pop(context),
                   icon: const Icon(Icons.close_rounded),
@@ -69,8 +70,8 @@ class _PendingActionsSheet extends ConsumerWidget {
               ],
             ),
             Text(
-              'Review auto-detected payouts, adjust withholding tax or DRIP, then confirm with one tap.',
-              style: TextStyle(color: pColors.textMuted, fontSize: 13),
+              'Pistachio detected these payouts and splits from market data for shares you held on the ex-date. Confirm to add them to your ledger, or dismiss if already imported.',
+              style: TextStyle(color: pColors.textMuted, fontSize: 12.5),
             ),
             const SizedBox(height: 14),
             if (pending.isEmpty)

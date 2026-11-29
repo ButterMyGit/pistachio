@@ -5,6 +5,7 @@ import 'package:pistachio/data/db/app_database.dart';
 import 'package:pistachio/state/app_providers.dart';
 import 'package:pistachio/theme/cashew_icons.dart';
 import 'package:pistachio/theme/cashew_theme.dart';
+import 'package:pistachio/ui/widgets/tag_picker_widget.dart';
 import 'package:uuid/uuid.dart';
 
 Future<void> showCategoryEditorSheet(
@@ -130,32 +131,24 @@ class _CategoryEditorSheetState extends ConsumerState<_CategoryEditorSheet> {
               );
             }).toList(),
           ),
-          const SizedBox(height: 14),
-          SizedBox(
-            height: 52,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: CashewIcons.all.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (_, idx) {
-                final icon = CashewIcons.all[idx];
-                final sel = icon == _iconName;
-                return GestureDetector(
-                  onTap: () => setState(() => _iconName = icon),
-                  child: Container(
-                    padding: const EdgeInsets.all(3),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(15),
-                      border: Border.all(
-                        color: sel ? _color : Colors.transparent,
-                        width: 2,
-                      ),
-                    ),
-                    child: CashewIcons.badge(icon, color: _color, size: 40),
-                  ),
-                );
-              },
-            ),
+          const SizedBox(height: 12),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: CashewIcons.badge(_iconName, color: _color, size: 42),
+            title: const Text('Tag Icon',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: const Text('Tap to choose icon'),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () async {
+              final picked = await showCashewIconPickerSheet(
+                context,
+                currentIcon: _iconName,
+                accentColor: _color,
+              );
+              if (picked != null && mounted) {
+                setState(() => _iconName = picked);
+              }
+            },
           ),
           const SizedBox(height: 18),
           SizedBox(

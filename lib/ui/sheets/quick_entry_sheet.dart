@@ -15,6 +15,7 @@ import 'package:pistachio/theme/cashew_icons.dart';
 import 'package:pistachio/theme/cashew_theme.dart';
 import 'package:pistachio/ui/sheets/account_editor_sheet.dart';
 import 'package:pistachio/ui/widgets/cashew_cards.dart';
+import 'package:pistachio/ui/widgets/tag_picker_widget.dart';
 import 'package:uuid/uuid.dart';
 
 Future<bool?> showQuickEntrySheet(
@@ -82,7 +83,7 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
   bool _showMoreTypes = false;
   bool _showDetails = false;
   final List<_FieldEdited> _editOrder = [];
-  final Set<String> _selectedCategoryIds = {};
+  Set<String> _selectedCategoryIds = {};
   final Set<String> _selectedLotIds = {};
   bool _suppressListeners = false;
 
@@ -482,7 +483,6 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
   @override
   Widget build(BuildContext context) {
     final accounts = ref.watch(accountsStreamProvider).valueOrNull ?? [];
-    final categories = ref.watch(categoriesStreamProvider).valueOrNull ?? [];
     final allActs = ref.watch(activitiesStreamProvider).valueOrNull ?? [];
     final pColors = PistachioColors.of(context);
     final inset = MediaQuery.of(context).viewInsets.bottom;
@@ -555,8 +555,8 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
               children: [
                 Text(
                   widget.existingActivity == null
-                      ? 'Add Activity'
-                      : 'Edit Activity',
+                      ? 'Add Transaction'
+                      : 'Edit Transaction',
                   style: const TextStyle(
                       fontSize: 21, fontWeight: FontWeight.w700),
                 ),
@@ -704,6 +704,7 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
                   flex: 3,
                   child: DropdownButtonFormField<String>(
                     initialValue: _accountId,
+                    isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Account'),
                     items: accounts
                         .map((a) => DropdownMenuItem(
@@ -1209,32 +1210,15 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
                     ),
                   ],
                 ),
-                if (categories.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: categories.map((cat) {
-                        final sel = _selectedCategoryIds.contains(cat.id);
-                        return CategoryChipBadge(
-                          name: cat.name,
-                          iconName: cat.iconName,
-                          color: Color(cat.colorValue),
-                          selected: sel,
-                          onTap: () => setState(() {
-                            if (sel) {
-                              _selectedCategoryIds.remove(cat.id);
-                            } else {
-                              _selectedCategoryIds.add(cat.id);
-                            }
-                          }),
-                        );
-                      }).toList(),
-                    ),
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: AppliedTagsSection(
+                    selectedIds: _selectedCategoryIds,
+                    onChanged: (next) =>
+                        setState(() => _selectedCategoryIds = next),
                   ),
-                ],
+                ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _notesCtrl,

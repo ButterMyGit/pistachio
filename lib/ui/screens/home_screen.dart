@@ -1,11 +1,14 @@
 import 'package:decimal/decimal.dart';
+import 'package:drift/drift.dart' hide Column;
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:pistachio/core/accounting_engine.dart';
 import 'package:pistachio/core/money.dart';
 import 'package:pistachio/core/net_worth_engine.dart';
+import 'package:pistachio/data/db/app_database.dart';
 import 'package:pistachio/data/models/enums.dart';
 import 'package:pistachio/state/app_providers.dart';
 import 'package:pistachio/theme/cashew_icons.dart';
@@ -39,10 +42,36 @@ class HomeScreen extends ConsumerWidget {
     final assetMap = {for (final a in assets) a.id: a};
     final accountMap = {for (final a in accounts) a.id: a};
 
+    // Build clear, specific copy for pending dividends/splits banner
+    final pendingDivs = pendingActions
+        .where((p) =>
+            PendingActionType.fromDb(p.actionType) == PendingActionType.dividend)
+        .toList();
+    final pendingSplits = pendingActions
+        .where((p) =>
+            PendingActionType.fromDb(p.actionType) == PendingActionType.split)
+        .toList();
+    final pendingTitle = pendingDivs.isNotEmpty && pendingSplits.isNotEmpty
+        ? '${pendingDivs.length} Dividend${pendingDivs.length == 1 ? '' : 's'} & ${pendingSplits.length} Split${pendingSplits.length == 1 ? '' : 's'} to Confirm'
+        : pendingDivs.isNotEmpty
+            ? '${pendingDivs.length} Dividend${pendingDivs.length == 1 ? '' : 's'} to Confirm'
+            : '${pendingSplits.length} Stock Split${pendingSplits.length == 1 ? '' : 's'} to Review';
+    final pendingTickers = pendingActions
+        .map((p) => assetMap[p.assetId]?.symbol)
+        .whereType<String>()
+        .toSet()
+        .take(4)
+        .join(', ');
+    var pendingTotalEst = Decimal.zero;
+    for (final d in pendingDivs) {
+      pendingTotalEst += DecimalUtils.parse(d.estimatedGross);
+    }
+
     return Scaffold(
       body: RefreshIndicator(
         onRefresh: () async {
-          final msg = await ref.read(marketRefreshProvider.notifier).refreshAll();
+          final msg =
+              await ref.read(marketRefreshProvider.notifier).refreshAll();
           if (context.mounted) {
             ScaffoldMessenger.of(context)
                 .showSnackBar(SnackBar(content: Text(msg)));
@@ -68,8 +97,10 @@ class HomeScreen extends ConsumerWidget {
                 IconButton(
                   tooltip:
                       settings.privacyMode ? 'Show Balances' : 'Hide Balances',
-                  onPressed: () =>
-                      ref.read(appSettingsProvider.notifier).togglePrivacy(),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    ref.read(appSettingsProvider.notifier).togglePrivacy();
+                  },
                   icon: Icon(
                     settings.privacyMode
                         ? Icons.visibility_off_rounded
@@ -100,35 +131,36 @@ class HomeScreen extends ConsumerWidget {
                 const SizedBox(width: 4),
               ],
             ),
-
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
-                  // 1. Net Worth Hero Card + Sparkline
+                  // 1. Net Worth Hero Card with Interactive Scrubbing & Morphing Graph
                   _NetWorthHeroCard(
                     portfolio: portfolio,
                     settings: settings,
                     netWorthAsync: netWorthAsync,
                     selectedRange: selectedRange,
-                    onSelectRange: (r) =>
-                        ref.read(netWorthRangeProvider.notifier).state = r,
+                    onSelectRange: (r) {
+                      HapticFeedback.selectionClick();
+                      ref.read(netWorthRangeProvider.notifier).state = r;
+                    },
                   ),
                   const SizedBox(height: 14),
 
-                  // 2. Cashew-style Pending Dividends / Splits Banner
+                  // 2. Clear Pending Dividends / Splits Banner
                   if (pendingActions.isNotEmpty) ...[
                     CashewCard(
-                      color: pColors.upcoming.withValues(alpha: 0.16),
-                      borderColor: pColors.upcoming.withValues(alpha: 0.4),
+                      color: pColors.upcoming.withValues(alpha: 0.14),
+                      borderColor: pColors.upcoming.withValues(alpha: 0.38),
                       onTap: () => showPendingActionsSheet(context),
                       child: Row(
                         children: [
                           CircleAvatar(
                             backgroundColor:
                                 pColors.upcoming.withValues(alpha: 0.22),
-                            child: Icon(Icons.auto_awesome_rounded,
-                                color: pColors.upcoming),
+                            child: Icon(Icons.payments_rounded,
+                                color: pColors.upcoming, size: 20),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -136,14 +168,24 @@ class HomeScreen extends ConsumerWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '${pendingActions.length} Pending Corporate Action${pendingActions.length == 1 ? '' : 's'}',
+                                  pendingTitle,
                                   style: const TextStyle(
-                                      fontWeight: FontWeight.w700, fontSize: 15),
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 14.5),
                                 ),
+                                const SizedBox(height: 2),
                                 Text(
-                                  'Review auto-detected dividends & splits',
+                                  [
+                                    if (pendingTickers.isNotEmpty)
+                                      pendingTickers,
+                                    if (pendingTotalEst > Decimal.zero)
+                                      'Est. ${DecimalUtils.formatCurrency(pendingTotalEst, settings.baseCurrency, privacyMode: settings.privacyMode)}',
+                                    'Tap to review',
+                                  ].join(' · '),
                                   style: TextStyle(
-                                      color: pColors.textMuted, fontSize: 12.5),
+                                      color: pColors.textMuted, fontSize: 12),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ],
                             ),
@@ -156,12 +198,53 @@ class HomeScreen extends ConsumerWidget {
                     const SizedBox(height: 14),
                   ],
 
-                  // 3. Cashew-style Horizontal Scrollable Account Cards
-                  CashewSectionHeader(
-                    title: 'Accounts',
-                    actionLabel: '+ Add',
-                    onAction: () => showAccountEditorSheet(context),
+                  // 3. Cashew-style Accounts Header with Hamburger Reorder/Delete + Add
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                    child: Row(
+                      children: [
+                        const Text(
+                          'Accounts',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 16,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        if (portfolio.accounts.isNotEmpty)
+                          Text(
+                            'Hold to set default',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: pColors.textMuted,
+                            ),
+                          ),
+                        const Spacer(),
+                        if (portfolio.accounts.isNotEmpty)
+                          IconButton(
+                            tooltip: 'Reorder or Delete Accounts',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () =>
+                                _showManageAccountsSheet(context, ref),
+                            icon: const Icon(Icons.menu_rounded, size: 21),
+                          ),
+                        TextButton(
+                          onPressed: () => showAccountEditorSheet(context),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 4),
+                          ),
+                          child: const Text(
+                            '+ Add',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 13),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
+                  const SizedBox(height: 4),
                   if (portfolio.accounts.isEmpty)
                     EmptyStateCard(
                       iconName: 'investment.png',
@@ -173,7 +256,7 @@ class HomeScreen extends ConsumerWidget {
                     )
                   else
                     SizedBox(
-                      height: 136,
+                      height: 144,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         clipBehavior: Clip.none,
@@ -206,10 +289,14 @@ class HomeScreen extends ConsumerWidget {
                             );
                           }
                           final acctSummary = portfolio.accounts[idx];
+                          final isDefault =
+                              settings.defaultAccountId == acctSummary.account.id ||
+                                  (settings.defaultAccountId == null && idx == 0);
                           return _AccountHomeCard(
                             summary: acctSummary,
                             baseCurrency: settings.baseCurrency,
                             privacyMode: settings.privacyMode,
+                            isDefault: isDefault,
                             onTap: () => Navigator.push(
                               context,
                               MaterialPageRoute(
@@ -218,30 +305,49 @@ class HomeScreen extends ConsumerWidget {
                                 ),
                               ),
                             ),
+                            onLongPress: () async {
+                              HapticFeedback.mediumImpact();
+                              await ref
+                                  .read(appSettingsProvider.notifier)
+                                  .setDefaultAccount(acctSummary.account.id);
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    duration: const Duration(seconds: 2),
+                                    content: Text(
+                                      '${acctSummary.account.name} set as active default account',
+                                    ),
+                                  ),
+                                );
+                              }
+                            },
                           );
                         },
                       ),
                     ),
                   const SizedBox(height: 18),
 
-                  // 4. Asset Classes Grid (Equities, Precious Metals, Digital Assets, Cash)
+                  // 4. Asset Classes Grid (padding: EdgeInsets.zero fixes the phantom gap!)
                   CashewSectionHeader(
                     title: 'Asset Classes',
                     actionLabel: 'Analytics',
                     onAction: () => onNavigateTab(2),
                   ),
+                  const SizedBox(height: 4),
                   GridView.count(
+                    padding: EdgeInsets.zero,
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
                     crossAxisCount: 2,
                     mainAxisSpacing: 10,
                     crossAxisSpacing: 10,
-                    childAspectRatio: 2.05,
+                    childAspectRatio: 1.92,
                     children: AssetClass.values.map((cls) {
                       final val =
                           portfolio.assetClassBreakdown[cls] ?? Decimal.zero;
                       final pct = portfolio.totalNetWorthBase > Decimal.zero
-                          ? DecimalUtils.percent(val, portfolio.totalNetWorthBase)
+                          ? DecimalUtils.percent(
+                              val, portfolio.totalNetWorthBase)
                           : Decimal.zero;
                       final color = switch (cls) {
                         AssetClass.equity => PistachioPalettes.accentColors[0],
@@ -250,12 +356,13 @@ class HomeScreen extends ConsumerWidget {
                         AssetClass.cash => const Color(0xFF26A69A),
                       };
                       return CashewCard(
-                        padding: const EdgeInsets.all(12),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
                         onTap: () => onNavigateTab(2),
                         child: Row(
                           children: [
                             CashewIcons.badge(cls.defaultIcon,
-                                color: color, size: 40),
+                                color: color, size: 38),
                             const SizedBox(width: 10),
                             Expanded(
                               child: Column(
@@ -284,6 +391,8 @@ class HomeScreen extends ConsumerWidget {
                                       fontWeight: FontWeight.w700,
                                       fontSize: 15,
                                     ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
                                   Text(
                                     '${pct.toStringAsFixed(1)}%',
@@ -303,16 +412,17 @@ class HomeScreen extends ConsumerWidget {
                   ),
                   const SizedBox(height: 18),
 
-                  // 5. Recent Activities
+                  // 5. Recent Transactions
                   CashewSectionHeader(
-                    title: 'Recent Activity',
+                    title: 'Recent Transactions',
                     actionLabel: 'See All',
                     onAction: () => onNavigateTab(1),
                   ),
+                  const SizedBox(height: 4),
                   if (activities.isEmpty)
                     CashewCard(
                       child: Text(
-                        'No activities logged yet. Tap the + button below to add your first deposit, buy, precious metal purchase, or CSV import.',
+                        'No transactions logged yet. Tap the + button below to record your first buy, sell, transfer, or dividend.',
                         style: TextStyle(color: pColors.textMuted),
                       ),
                     )
@@ -322,8 +432,9 @@ class HomeScreen extends ConsumerWidget {
                       child: Column(
                         children: activities.take(6).map((act) {
                           final type = ActivityType.fromDb(act.activityType);
-                          final asset =
-                              act.assetId != null ? assetMap[act.assetId] : null;
+                          final asset = act.assetId != null
+                              ? assetMap[act.assetId]
+                              : null;
                           final acct = accountMap[act.accountId];
                           final amt = DecimalUtils.parse(act.cashAmount);
                           final qty = DecimalUtils.parse(act.quantity);
@@ -335,7 +446,8 @@ class HomeScreen extends ConsumerWidget {
                             ),
                             leading: CashewIcons.badge(
                               asset != null
-                                  ? AssetClass.fromDb(asset.assetClass).defaultIcon
+                                  ? AssetClass.fromDb(asset.assetClass)
+                                      .defaultIcon
                                   : 'cash-bill-dollar.png',
                               color: acct != null
                                   ? Color(acct.colorValue)
@@ -346,11 +458,14 @@ class HomeScreen extends ConsumerWidget {
                               asset != null
                                   ? '${type.label} ${asset.symbol}'
                                   : type.label,
-                              style: const TextStyle(fontWeight: FontWeight.w700),
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w700),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                             subtitle: Text(
                               '${acct?.name ?? ''} · ${DateFormat('MMM d').format(act.timestamp)}'
-                              '${qty > Decimal.zero ? ' · ${DecimalUtils.formatQuantity(qty, privacyMode: settings.privacyMode)} sh' : ''}',
+                              '${qty > Decimal.zero ? ' · ${DecimalUtils.formatQuantity(qty, privacyMode: settings.privacyMode)}' : ''}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -389,9 +504,18 @@ class HomeScreen extends ConsumerWidget {
       ),
     );
   }
+
+  Future<void> _showManageAccountsSheet(BuildContext context, WidgetRef ref) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => const _ManageAccountsSheet(),
+    );
+  }
 }
 
-class _NetWorthHeroCard extends StatelessWidget {
+class _NetWorthHeroCard extends StatefulWidget {
   const _NetWorthHeroCard({
     required this.portfolio,
     required this.settings,
@@ -407,9 +531,52 @@ class _NetWorthHeroCard extends StatelessWidget {
   final void Function(NetWorthRange) onSelectRange;
 
   @override
+  State<_NetWorthHeroCard> createState() => _NetWorthHeroCardState();
+}
+
+class _NetWorthHeroCardState extends State<_NetWorthHeroCard> {
+  int? _scrubIndex;
+
+  @override
+  void didUpdateWidget(covariant _NetWorthHeroCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedRange != widget.selectedRange) {
+      _scrubIndex = null;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final pColors = PistachioColors.of(context);
     final cs = Theme.of(context).colorScheme;
+    final series = widget.netWorthAsync.valueOrNull;
+
+    NetWorthPoint? scrubbedPoint;
+    if (_scrubIndex != null &&
+        series != null &&
+        _scrubIndex! >= 0 &&
+        _scrubIndex! < series.points.length) {
+      scrubbedPoint = series.points[_scrubIndex!];
+    }
+
+    final displayValue =
+        scrubbedPoint?.netWorthBase ?? widget.portfolio.totalNetWorthBase;
+    final displayTitle = scrubbedPoint != null
+        ? DateFormat('EEE, MMM d, yyyy').format(scrubbedPoint.date)
+        : 'Total Net Worth';
+
+    Decimal displayGain;
+    Decimal displayPct;
+    if (scrubbedPoint != null && series != null && series.points.isNotEmpty) {
+      final firstVal = series.points.first.netWorthBase;
+      displayGain = scrubbedPoint.netWorthBase - firstVal;
+      displayPct = firstVal > Decimal.zero
+          ? DecimalUtils.percent(displayGain, firstVal)
+          : Decimal.zero;
+    } else {
+      displayGain = widget.portfolio.totalUnrealizedGainBase;
+      displayPct = widget.portfolio.totalReturnPercent;
+    }
 
     return CashewCard(
       padding: const EdgeInsets.all(18),
@@ -418,17 +585,33 @@ class _NetWorthHeroCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Text(
-                'Total Net Worth',
-                style: TextStyle(
-                  color: pColors.textMuted,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13.5,
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 160),
+                  child: Align(
+                    key: ValueKey(displayTitle),
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      displayTitle,
+                      style: TextStyle(
+                        color: scrubbedPoint != null
+                            ? cs.primary
+                            : pColors.textMuted,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                  ),
                 ),
               ),
-              const Spacer(),
+              if (scrubbedPoint == null)
+                Text(
+                  'Hold graph to scrub',
+                  style: TextStyle(fontSize: 11, color: pColors.textMuted),
+                ),
+              const SizedBox(width: 8),
               CashewPill(
-                label: settings.baseCurrency,
+                label: widget.settings.baseCurrency,
                 color: cs.primary,
                 compact: true,
               ),
@@ -437,9 +620,9 @@ class _NetWorthHeroCard extends StatelessWidget {
           const SizedBox(height: 6),
           Text(
             DecimalUtils.formatCurrency(
-              portfolio.totalNetWorthBase,
-              settings.baseCurrency,
-              privacyMode: settings.privacyMode,
+              displayValue,
+              widget.settings.baseCurrency,
+              privacyMode: widget.settings.privacyMode,
             ),
             style: const TextStyle(
               fontSize: 34,
@@ -453,16 +636,17 @@ class _NetWorthHeroCard extends StatelessWidget {
             runSpacing: 6,
             children: [
               GainLossBadge(
-                amountBase: portfolio.totalUnrealizedGainBase,
-                currency: settings.baseCurrency,
-                percent: portfolio.totalReturnPercent,
-                privacyMode: settings.privacyMode,
+                amountBase: displayGain,
+                currency: widget.settings.baseCurrency,
+                percent: displayPct,
+                privacyMode: widget.settings.privacyMode,
               ),
-              if (portfolio.totalFxImpactBase != Decimal.zero)
+              if (scrubbedPoint == null &&
+                  widget.portfolio.totalFxImpactBase != Decimal.zero)
                 CashewPill(
                   label:
-                      'FX ${DecimalUtils.formatCurrency(portfolio.totalFxImpactBase, settings.baseCurrency, showSign: true, privacyMode: settings.privacyMode)}',
-                  color: portfolio.totalFxImpactBase >= Decimal.zero
+                      'FX ${DecimalUtils.formatCurrency(widget.portfolio.totalFxImpactBase, widget.settings.baseCurrency, showSign: true, privacyMode: widget.settings.privacyMode)}',
+                  color: widget.portfolio.totalFxImpactBase >= Decimal.zero
                       ? pColors.upcoming
                       : pColors.warning,
                   compact: true,
@@ -471,44 +655,87 @@ class _NetWorthHeroCard extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           SizedBox(
-            height: 112,
+            height: 126,
             child: Builder(
               builder: (_) {
-                // Keep the last rendered series visible during refreshes so the chart NEVER flickers!
-                final series = netWorthAsync.valueOrNull;
                 if (series == null) {
-                  if (netWorthAsync.isLoading) {
+                  if (widget.netWorthAsync.isLoading) {
                     return const Center(child: CircularProgressIndicator());
                   }
                   return const SizedBox.shrink();
                 }
-                if (series.points.length < 2 || settings.privacyMode) {
+                if (series.points.length < 2 || widget.settings.privacyMode) {
                   return Center(
                     child: Text(
-                      settings.privacyMode
+                      widget.settings.privacyMode
                           ? 'Chart hidden in privacy mode'
-                          : 'Add activities & refresh prices to build your history chart',
+                          : 'Add transactions & refresh prices to build your history chart',
                       style: TextStyle(color: pColors.textMuted, fontSize: 12),
                     ),
                   );
                 }
                 final spots = <FlSpot>[];
                 for (var i = 0; i < series.points.length; i++) {
-                  spots.add(
-                    FlSpot(
-                        i.toDouble(), series.points[i].netWorthBase.toDouble()),
-                  );
+                  spots.add(FlSpot(
+                    i.toDouble(),
+                    series.points[i].netWorthBase.toDouble(),
+                  ));
                 }
                 final lineColor = series.periodChangeBase >= Decimal.zero
                     ? pColors.gain
                     : pColors.loss;
                 return LineChart(
-                  duration: Duration.zero,
+                  duration: const Duration(milliseconds: 340),
+                  curve: Curves.easeOutCubic,
                   LineChartData(
                     gridData: const FlGridData(show: false),
                     titlesData: const FlTitlesData(show: false),
                     borderData: FlBorderData(show: false),
-                    lineTouchData: const LineTouchData(enabled: false),
+                    lineTouchData: LineTouchData(
+                      enabled: true,
+                      handleBuiltInTouches: true,
+                      touchCallback: (event, response) {
+                        if (!event.isInterestedForInteractions ||
+                            response == null ||
+                            response.lineBarSpots == null ||
+                            response.lineBarSpots!.isEmpty) {
+                          if (_scrubIndex != null) {
+                            setState(() => _scrubIndex = null);
+                          }
+                          return;
+                        }
+                        final idx = response.lineBarSpots!.first.x.round();
+                        if (idx != _scrubIndex) {
+                          HapticFeedback.selectionClick();
+                          setState(() => _scrubIndex = idx);
+                        }
+                      },
+                      getTouchedSpotIndicator: (_, spotIndexes) {
+                        return spotIndexes.map((_) {
+                          return TouchedSpotIndicatorData(
+                            FlLine(
+                              color: lineColor.withValues(alpha: 0.55),
+                              strokeWidth: 1.5,
+                              dashArray: const [4, 4],
+                            ),
+                            FlDotData(
+                              show: true,
+                              getDotPainter: (_, __, ___, ____) =>
+                                  FlDotCirclePainter(
+                                radius: 5.5,
+                                color: lineColor,
+                                strokeWidth: 2.5,
+                                strokeColor: Colors.white,
+                              ),
+                            ),
+                          );
+                        }).toList();
+                      },
+                      touchTooltipData: LineTouchTooltipData(
+                        getTooltipItems: (spots) =>
+                            spots.map((_) => null).toList(),
+                      ),
+                    ),
                     lineBarsData: [
                       LineChartBarData(
                         spots: spots,
@@ -539,18 +766,19 @@ class _NetWorthHeroCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: NetWorthRange.values.map((r) {
-              final sel = r == selectedRange;
+              final sel = r == widget.selectedRange;
               return GestureDetector(
-                onTap: () => onSelectRange(r),
+                onTap: () => widget.onSelectRange(r),
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                   decoration: BoxDecoration(
                     color: sel
-                        ? cs.primary.withValues(alpha: 0.18)
+                        ? cs.primary.withValues(alpha: 0.2)
                         : Colors.transparent,
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(12),
                   ),
                   child: Text(
                     r.label,
@@ -575,13 +803,17 @@ class _AccountHomeCard extends StatelessWidget {
     required this.summary,
     required this.baseCurrency,
     required this.privacyMode,
+    required this.isDefault,
     required this.onTap,
+    required this.onLongPress,
   });
 
   final AccountSummary summary;
   final String baseCurrency;
   final bool privacyMode;
+  final bool isDefault;
   final VoidCallback onTap;
+  final VoidCallback onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -589,61 +821,316 @@ class _AccountHomeCard extends StatelessWidget {
     final pColors = PistachioColors.of(context);
     final acctType = AccountType.fromDb(summary.account.accountType);
 
-    return SizedBox(
-      width: 176,
-      child: CashewCard(
-        onTap: onTap,
-        padding: const EdgeInsets.all(14),
-        borderColor: color.withValues(alpha: 0.32),
+    return AnimatedScale(
+      scale: isDefault ? 1.0 : 0.97,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      child: SizedBox(
+        width: 182,
+        child: Material(
+          color: isDefault
+              ? color.withValues(alpha: 0.16)
+              : pColors.cardSurface,
+          borderRadius: BorderRadius.circular(20),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            onLongPress: onLongPress,
+            borderRadius: BorderRadius.circular(20),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: isDefault ? color : color.withValues(alpha: 0.22),
+                  width: isDefault ? 2.2 : 1.2,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      CashewIcons.badge(summary.account.iconName,
+                          color: color, size: 36, borderRadius: 12),
+                      const Spacer(),
+                      if (isDefault)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: color,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.check_rounded,
+                                  size: 11, color: Colors.white),
+                              SizedBox(width: 2),
+                              Text(
+                                'Active',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: color.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            summary.account.defaultCurrency,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: color,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const Spacer(),
+                  Text(
+                    summary.account.name,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 14.5),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    acctType.label,
+                    style: TextStyle(color: pColors.textMuted, fontSize: 11),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    DecimalUtils.formatCurrency(
+                      summary.totalValueBase,
+                      baseCurrency,
+                      privacyMode: privacyMode,
+                    ),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 16),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Cashew-style Account Reorder, Set Default & Quick Delete Manager Sheet.
+class _ManageAccountsSheet extends ConsumerStatefulWidget {
+  const _ManageAccountsSheet();
+
+  @override
+  ConsumerState<_ManageAccountsSheet> createState() =>
+      _ManageAccountsSheetState();
+}
+
+class _ManageAccountsSheetState extends ConsumerState<_ManageAccountsSheet> {
+  List<Account>? _localOrder;
+
+  Future<void> _persistOrder(List<Account> ordered) async {
+    final db = ref.read(databaseProvider);
+    await db.transaction(() async {
+      for (var i = 0; i < ordered.length; i++) {
+        await (db.update(db.accounts)..where((t) => t.id.equals(ordered[i].id)))
+            .write(AccountsCompanion(sortOrder: Value(i)));
+      }
+    });
+  }
+
+  Future<void> _confirmDelete(Account acct) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Delete "${acct.name}"?'),
+        content: const Text(
+          'This will permanently remove this account and all transactions inside it.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: PistachioColors.of(ctx).loss,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      final db = ref.read(databaseProvider);
+      await (db.delete(db.accounts)..where((t) => t.id.equals(acct.id))).go();
+      if (ref.read(appSettingsProvider).defaultAccountId == acct.id) {
+        await ref.read(appSettingsProvider.notifier).setDefaultAccount(null);
+      }
+      ref.invalidate(netWorthSeriesProvider);
+      setState(() => _localOrder = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final streamAccounts = ref.watch(accountsStreamProvider).valueOrNull ?? [];
+    final items = _localOrder ?? List<Account>.from(streamAccounts);
+    final defaultId = ref.watch(appSettingsProvider).defaultAccountId;
+    final pColors = PistachioColors.of(context);
+
+    return DraggableScrollableSheet(
+      initialChildSize: 0.65,
+      maxChildSize: 0.9,
+      minChildSize: 0.4,
+      expand: false,
+      builder: (_, scrollCtrl) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Theme.of(context).dividerColor,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
             Row(
               children: [
-                CashewIcons.badge(summary.account.iconName,
-                    color: color, size: 36, borderRadius: 12),
-                const Spacer(),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(8),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Organize Accounts',
+                        style: TextStyle(
+                            fontSize: 19, fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        'Drag handles to reorder · Star to set active default',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ],
                   ),
-                  child: Text(
-                    summary.account.defaultCurrency,
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      color: color,
-                    ),
-                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close_rounded),
                 ),
               ],
             ),
-            const Spacer(),
-            Text(
-              summary.account.name,
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            Text(
-              acctType.label,
-              style: TextStyle(color: pColors.textMuted, fontSize: 11),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              DecimalUtils.formatCurrency(
-                summary.totalValueBase,
-                baseCurrency,
-                privacyMode: privacyMode,
+            const SizedBox(height: 12),
+            Expanded(
+              child: ReorderableListView.builder(
+                scrollController: scrollCtrl,
+                itemCount: items.length,
+                onReorder: (oldIdx, newIdx) {
+                  HapticFeedback.selectionClick();
+                  if (newIdx > oldIdx) newIdx -= 1;
+                  final updated = List<Account>.from(items);
+                  final moved = updated.removeAt(oldIdx);
+                  updated.insert(newIdx, moved);
+                  setState(() => _localOrder = updated);
+                  _persistOrder(updated);
+                },
+                itemBuilder: (_, idx) {
+                  final acct = items[idx];
+                  final isDef = defaultId == acct.id;
+                  return Padding(
+                    key: ValueKey(acct.id),
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: CashewCard(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      child: Row(
+                        children: [
+                          ReorderableDragStartListener(
+                            index: idx,
+                            child: Icon(Icons.drag_handle_rounded,
+                                color: pColors.textMuted),
+                          ),
+                          const SizedBox(width: 10),
+                          CashewIcons.badge(acct.iconName,
+                              color: Color(acct.colorValue), size: 36),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  acct.name,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                Text(
+                                  AccountType.fromDb(acct.accountType).label,
+                                  style: TextStyle(
+                                      fontSize: 11.5, color: pColors.textMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Set Default Account',
+                            icon: Icon(
+                              isDef
+                                  ? Icons.star_rounded
+                                  : Icons.star_outline_rounded,
+                              color: isDef ? pColors.gold : pColors.textMuted,
+                            ),
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              ref
+                                  .read(appSettingsProvider.notifier)
+                                  .setDefaultAccount(acct.id);
+                            },
+                          ),
+                          IconButton(
+                            tooltip: 'Edit Account',
+                            icon: const Icon(Icons.edit_outlined, size: 20),
+                            onPressed: () {
+                              Navigator.pop(context);
+                              showAccountEditorSheet(context, existing: acct);
+                            },
+                          ),
+                          IconButton(
+                            tooltip: 'Delete Account',
+                            icon: Icon(Icons.delete_outline_rounded,
+                                size: 20, color: pColors.loss),
+                            onPressed: () => _confirmDelete(acct),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
               ),
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
             ),
           ],
         ),

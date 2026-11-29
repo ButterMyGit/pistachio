@@ -1,7 +1,9 @@
 import 'package:decimal/decimal.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:pistachio/core/accounting_engine.dart';
 import 'package:pistachio/core/money.dart';
 import 'package:pistachio/data/db/app_database.dart';
 import 'package:pistachio/data/models/enums.dart';
@@ -11,31 +13,220 @@ import 'package:pistachio/theme/cashew_theme.dart';
 import 'package:pistachio/ui/sheets/quick_entry_sheet.dart';
 import 'package:pistachio/ui/widgets/cashew_cards.dart';
 
+enum _TxSortOrder { newest, oldest, highestAmount, lowestAmount }
+
 class ActivitiesScreen extends ConsumerStatefulWidget {
-  const ActivitiesScreen({super.key});
+  const ActivitiesScreen({super.key, this.onOpenSettings});
+
+  final VoidCallback? onOpenSettings;
 
   @override
   ConsumerState<ActivitiesScreen> createState() => _ActivitiesScreenState();
 }
 
 class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
+  bool _showSearch = false;
   String _search = '';
   String? _filterAccountId;
   ActivityType? _filterType;
+  _TxSortOrder _sortOrder = _TxSortOrder.newest;
+
+  /// Null means "All Months"; otherwise (year, month) for Cashew's sliding month selector.
+  DateTime? _selectedMonth;
+  bool _initializedMonth = false;
+  final _monthScrollCtrl = ScrollController();
+
+  @override
+  void dispose() {
+    _monthScrollCtrl.dispose();
+    super.dispose();
+  }
+
+  List<DateTime> _buildMonths(List<Activity> all) {
+    final months = <DateTime>{};
+    final now = DateTime.now();
+    months.add(DateTime(now.year, now.month));
+    for (final a in all) {
+      months.add(DateTime(a.timestamp.year, a.timestamp.month));
+    }
+    final list = months.toList()..sort();
+    return list;
+  }
+
+  Future<void> _showFiltersSheet(List<Account> accounts) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Text(
+                      'Filter Transactions',
+                      style:
+                          TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+                    ),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: () {
+                        setState(() {
+                          _filterAccountId = null;
+                          _filterType = null;
+                        });
+                        setModalState(() {});
+                      },
+                      child: const Text('Clear All'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const Text('Account',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('All Accounts'),
+                      selected: _filterAccountId == null,
+                      onSelected: (_) {
+                        setState(() => _filterAccountId = null);
+                        setModalState(() {});
+                      },
+                    ),
+                    ...accounts.map((a) => ChoiceChip(
+                          label: Text(a.name),
+                          selected: _filterAccountId == a.id,
+                          onSelected: (_) {
+                            setState(() => _filterAccountId = a.id);
+                            setModalState(() {});
+                          },
+                        )),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                const Text('Transaction Type',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('All Types'),
+                      selected: _filterType == null,
+                      onSelected: (_) {
+                        setState(() => _filterType = null);
+                        setModalState(() {});
+                      },
+                    ),
+                    ...ActivityType.values.map((t) => ChoiceChip(
+                          label: Text(t.label),
+                          selected: _filterType == t,
+                          onSelected: (_) {
+                            setState(() => _filterType = t);
+                            setModalState(() {});
+                          },
+                        )),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Done'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showSortSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Sort Transactions',
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 10),
+            for (final item in const [
+              (_TxSortOrder.newest, 'Date (Newest First)', Icons.schedule_rounded),
+              (_TxSortOrder.oldest, 'Date (Oldest First)', Icons.history_rounded),
+              (
+                _TxSortOrder.highestAmount,
+                'Amount (Highest First)',
+                Icons.arrow_upward_rounded
+              ),
+              (
+                _TxSortOrder.lowestAmount,
+                'Amount (Lowest First)',
+                Icons.arrow_downward_rounded
+              ),
+            ])
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(item.$3),
+                title: Text(item.$2,
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                trailing: _sortOrder == item.$1
+                    ? Icon(Icons.check_circle_rounded,
+                        color: Theme.of(ctx).colorScheme.primary)
+                    : null,
+                onTap: () {
+                  setState(() => _sortOrder = item.$1);
+                  Navigator.pop(ctx);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final activities = ref.watch(activitiesStreamProvider).valueOrNull ?? [];
     final accounts = ref.watch(accountsStreamProvider).valueOrNull ?? [];
     final assets = ref.watch(assetsStreamProvider).valueOrNull ?? [];
+    final liveFx = ref.watch(liveFxMapProvider);
     final settings = ref.watch(appSettingsProvider);
     final pColors = PistachioColors.of(context);
     final cs = Theme.of(context).colorScheme;
+
+    final months = _buildMonths(activities);
+    if (!_initializedMonth && activities.isNotEmpty) {
+      _initializedMonth = true;
+      // Default to the latest month that actually has transactions!
+      final latestTx = activities.first.timestamp;
+      _selectedMonth = DateTime(latestTx.year, latestTx.month);
+    }
 
     final accountMap = {for (final a in accounts) a.id: a};
     final assetMap = {for (final a in assets) a.id: a};
 
     final filtered = activities.where((act) {
+      if (_selectedMonth != null) {
+        if (act.timestamp.year != _selectedMonth!.year ||
+            act.timestamp.month != _selectedMonth!.month) {
+          return false;
+        }
+      }
       if (_filterAccountId != null &&
           act.accountId != _filterAccountId &&
           act.counterpartyAccountId != _filterAccountId) {
@@ -61,6 +252,58 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
       return true;
     }).toList();
 
+    // Sort
+    filtered.sort((a, b) => switch (_sortOrder) {
+          _TxSortOrder.newest => b.timestamp.compareTo(a.timestamp),
+          _TxSortOrder.oldest => a.timestamp.compareTo(b.timestamp),
+          _TxSortOrder.highestAmount => DecimalUtils.parse(b.cashAmount)
+              .compareTo(DecimalUtils.parse(a.cashAmount)),
+          _TxSortOrder.lowestAmount => DecimalUtils.parse(a.cashAmount)
+              .compareTo(DecimalUtils.parse(b.cashAmount)),
+        });
+
+    // Compute Cashew-style Monthly Cashflow Summary:
+    // Red ↓ Outflows (Buys, Withdrawals, Fees, Taxes)
+    // Green ↑ Inflows (Deposits, Sells, Dividends, Interest, Credits)
+    // = Net
+    var totalOutflowBase = Decimal.zero;
+    var totalInflowBase = Decimal.zero;
+    for (final act in filtered) {
+      final type = ActivityType.fromDb(act.activityType);
+      final cash = DecimalUtils.parse(act.cashAmount);
+      final fee = DecimalUtils.parse(act.fee);
+      final tax = DecimalUtils.parse(act.tax);
+      final fx = AccountingEngine.resolveFxRate(
+        act.currency,
+        settings.baseCurrency,
+        liveFx,
+      );
+
+      switch (type) {
+        case ActivityType.buy:
+        case ActivityType.withdrawal:
+          totalOutflowBase +=
+              DecimalUtils.quantizeCash((cash + fee + tax) * fx, settings.baseCurrency);
+        case ActivityType.fee:
+          totalOutflowBase += DecimalUtils.quantizeCash(
+              (cash > Decimal.zero ? cash : fee) * fx, settings.baseCurrency);
+        case ActivityType.tax:
+          totalOutflowBase += DecimalUtils.quantizeCash(
+              (cash > Decimal.zero ? cash : tax) * fx, settings.baseCurrency);
+        case ActivityType.deposit:
+        case ActivityType.sell:
+        case ActivityType.dividend:
+        case ActivityType.interest:
+        case ActivityType.credit:
+          totalInflowBase +=
+              DecimalUtils.quantizeCash((cash - fee - tax) * fx, settings.baseCurrency);
+        default:
+          break;
+      }
+    }
+    final netBase = totalInflowBase - totalOutflowBase;
+    final hasActiveFilters = _filterAccountId != null || _filterType != null;
+
     // Group by calendar day
     final grouped = <String, List<Activity>>{};
     final dayFormat = DateFormat('EEE, MMM d, yyyy');
@@ -70,213 +313,390 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Activities')),
+      appBar: AppBar(
+        title: _showSearch
+            ? TextField(
+                autofocus: true,
+                decoration: const InputDecoration(
+                  hintText: 'Search symbol, account, notes...',
+                  filled: false,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  contentPadding: EdgeInsets.zero,
+                ),
+                onChanged: (v) => setState(() => _search = v),
+              )
+            : const Text('Transactions'),
+        actions: [
+          IconButton(
+            tooltip: _showSearch ? 'Close Search' : 'Search Transactions',
+            icon: Icon(
+              _showSearch ? Icons.close_rounded : Icons.search_rounded,
+            ),
+            onPressed: () {
+              setState(() {
+                _showSearch = !_showSearch;
+                if (!_showSearch) _search = '';
+              });
+            },
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Options',
+            icon: Badge(
+              isLabelVisible: hasActiveFilters,
+              child: const Icon(Icons.more_vert_rounded),
+            ),
+            onSelected: (val) {
+              if (val == 'filter') {
+                _showFiltersSheet(accounts);
+              } else if (val == 'sort') {
+                _showSortSheet();
+              } else if (val == 'settings') {
+                widget.onOpenSettings?.call();
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'filter',
+                child: Row(
+                  children: [
+                    const Icon(Icons.filter_list_rounded, size: 20),
+                    const SizedBox(width: 12),
+                    Text(hasActiveFilters ? 'Filters (Active)' : 'Filters'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'sort',
+                child: Row(
+                  children: [
+                    Icon(Icons.sort_rounded, size: 20),
+                    SizedBox(width: 12),
+                    Text('Sort'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'settings',
+                child: Row(
+                  children: [
+                    Icon(Icons.settings_outlined, size: 20),
+                    SizedBox(width: 12),
+                    Text('Settings'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: TextField(
-              decoration: const InputDecoration(
-                hintText: 'Search ticker, account, type, notes...',
-                prefixIcon: Icon(Icons.search_rounded),
-                isDense: true,
-              ),
-              onChanged: (v) => setState(() => _search = v),
-            ),
-          ),
+          // 1. Cashew-style Sliding Month Selector
           SizedBox(
-            height: 38,
+            height: 44,
             child: ListView(
+              controller: _monthScrollCtrl,
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
               children: [
-                FilterChip(
-                  label: const Text('All Accounts'),
-                  selected: _filterAccountId == null,
-                  onSelected: (_) => setState(() => _filterAccountId = null),
+                _MonthPill(
+                  label: 'All',
+                  selected: _selectedMonth == null,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _selectedMonth = null);
+                  },
                 ),
-                const SizedBox(width: 8),
-                ...accounts.map((a) => Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: FilterChip(
-                        label: Text(a.name),
-                        selected: _filterAccountId == a.id,
-                        onSelected: (sel) => setState(
-                            () => _filterAccountId = sel ? a.id : null),
-                      ),
-                    )),
-              ],
-            ),
-          ),
-          const SizedBox(height: 6),
-          SizedBox(
-            height: 36,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              children: [
-                FilterChip(
-                  label: const Text('All Types'),
-                  selected: _filterType == null,
-                  onSelected: (_) => setState(() => _filterType = null),
-                ),
-                const SizedBox(width: 8),
-                ...ActivityType.values.map((t) => Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: FilterChip(
-                        label: Text(t.label),
-                        selected: _filterType == t,
-                        onSelected: (sel) =>
-                            setState(() => _filterType = sel ? t : null),
-                      ),
-                    )),
+                ...months.reversed.map((m) {
+                  final sel = _selectedMonth != null &&
+                      _selectedMonth!.year == m.year &&
+                      _selectedMonth!.month == m.month;
+                  final label = m.year == DateTime.now().year
+                      ? DateFormat('MMMM').format(m)
+                      : DateFormat('MMM yyyy').format(m);
+                  return _MonthPill(
+                    label: label,
+                    selected: sel,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      setState(() => _selectedMonth = m);
+                    },
+                  );
+                }),
               ],
             ),
           ),
           const SizedBox(height: 8),
-          Expanded(
-            child: filtered.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: EmptyStateCard(
-                      iconName: 'bills.png',
-                      title: 'No Matching Activities',
-                      subtitle:
-                          'Record a buy, sell, dividend, transfer, or import CSV statements from Schwab, Robinhood, or Kraken.',
-                      buttonLabel: 'Add Activity',
-                      onButtonTap: () => showQuickEntrySheet(context),
+
+          // 2. Cashew-style Summary Row: Red ↓ Outflow · Green ↑ Inflow · = Net
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: CashewCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.arrow_downward_rounded,
+                        size: 16, color: pColors.loss),
+                    const SizedBox(width: 3),
+                    Text(
+                      DecimalUtils.formatCurrency(
+                        totalOutflowBase,
+                        settings.baseCurrency,
+                        privacyMode: settings.privacyMode,
+                      ),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                        color: pColors.loss,
+                      ),
                     ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
-                    itemCount: grouped.length,
-                    itemBuilder: (_, idx) {
-                      final dayLabel = grouped.keys.elementAt(idx);
-                      final dayActs = grouped[dayLabel]!;
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
-                            child: Text(
-                              dayLabel,
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12.5,
-                                color: pColors.textMuted,
+                    const SizedBox(width: 16),
+                    Icon(Icons.arrow_upward_rounded,
+                        size: 16, color: pColors.gain),
+                    const SizedBox(width: 3),
+                    Text(
+                      DecimalUtils.formatCurrency(
+                        totalInflowBase,
+                        settings.baseCurrency,
+                        privacyMode: settings.privacyMode,
+                      ),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                        color: pColors.gain,
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Text(
+                      '= ${DecimalUtils.formatCurrency(netBase, settings.baseCurrency, showSign: true, privacyMode: settings.privacyMode)}',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14.5,
+                        color: cs.onSurface,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          if (hasActiveFilters)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Row(
+                children: [
+                  if (_filterAccountId != null)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: InputChip(
+                        label: Text(accountMap[_filterAccountId]?.name ?? 'Account'),
+                        onDeleted: () => setState(() => _filterAccountId = null),
+                      ),
+                    ),
+                  if (_filterType != null)
+                    InputChip(
+                      label: Text(_filterType!.label),
+                      onDeleted: () => setState(() => _filterType = null),
+                    ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 6),
+
+          // 3. Animated Month Transaction List
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              child: filtered.isEmpty
+                  ? Padding(
+                      key: ValueKey('empty_${_selectedMonth?.toIso8601String()}'),
+                      padding: const EdgeInsets.all(20),
+                      child: EmptyStateCard(
+                        iconName: 'bills.png',
+                        title: _selectedMonth != null
+                            ? 'No Transactions in ${DateFormat('MMM yyyy').format(_selectedMonth!)}'
+                            : 'No Matching Transactions',
+                        subtitle:
+                            'Slide to another month above, or tap + to add a buy, sell, transfer, or dividend.',
+                        buttonLabel: 'Add Transaction',
+                        onButtonTap: () => showQuickEntrySheet(context),
+                      ),
+                    )
+                  : ListView.builder(
+                      key: ValueKey('list_${_selectedMonth?.toIso8601String()}_${filtered.length}'),
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
+                      itemCount: grouped.length,
+                      itemBuilder: (_, idx) {
+                        final dayLabel = grouped.keys.elementAt(idx);
+                        final dayActs = grouped[dayLabel]!;
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
+                              child: Text(
+                                dayLabel,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.5,
+                                  color: pColors.textMuted,
+                                ),
                               ),
                             ),
-                          ),
-                          CashewCard(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            child: Column(
-                              children: dayActs.map((act) {
-                                final type = ActivityType.fromDb(act.activityType);
-                                final asset = act.assetId != null
-                                    ? assetMap[act.assetId]
-                                    : null;
-                                final acct = accountMap[act.accountId];
-                                final qty = DecimalUtils.parse(act.quantity);
-                                final price = DecimalUtils.parse(act.unitPrice);
-                                final cash = DecimalUtils.parse(act.cashAmount);
-                                final fee = DecimalUtils.parse(act.fee);
-                                final tax = DecimalUtils.parse(act.tax);
+                            CashewCard(
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              child: Column(
+                                children: dayActs.map((act) {
+                                  final type =
+                                      ActivityType.fromDb(act.activityType);
+                                  final asset = act.assetId != null
+                                      ? assetMap[act.assetId]
+                                      : null;
+                                  final acct = accountMap[act.accountId];
+                                  final counterAcct =
+                                      act.counterpartyAccountId != null
+                                          ? accountMap[
+                                              act.counterpartyAccountId]
+                                          : null;
+                                  final qty = DecimalUtils.parse(act.quantity);
+                                  final price =
+                                      DecimalUtils.parse(act.unitPrice);
+                                  final cash =
+                                      DecimalUtils.parse(act.cashAmount);
 
-                                return ListTile(
-                                  onTap: () => showQuickEntrySheet(
-                                    context,
-                                    existingActivity: act,
-                                  ),
-                                  leading: CashewIcons.badge(
-                                    asset != null
-                                        ? AssetClass.fromDb(asset.assetClass)
-                                            .defaultIcon
-                                        : 'cash-bill-dollar.png',
-                                    color: acct != null
-                                        ? Color(acct.colorValue)
-                                        : cs.primary,
-                                    size: 40,
-                                  ),
-                                  title: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          asset != null
+                                  final titleStr =
+                                      type == ActivityType.transferInternal &&
+                                              counterAcct != null
+                                          ? '${asset != null ? '${asset.symbol} ' : ''}Transfer → ${counterAcct.name}'
+                                          : (asset != null
                                               ? '${type.label} · ${asset.symbol}${act.isDrip ? ' (DRIP)' : ''}'
-                                              : type.label,
-                                          style: const TextStyle(
-                                              fontWeight: FontWeight.w700),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
+                                              : type.label);
+
+                                  return ListTile(
+                                    onTap: () => showQuickEntrySheet(
+                                      context,
+                                      existingActivity: act,
+                                    ),
+                                    leading: CashewIcons.badge(
+                                      asset != null
+                                          ? AssetClass.fromDb(asset.assetClass)
+                                              .defaultIcon
+                                          : 'cash-bill-dollar.png',
+                                      color: acct != null
+                                          ? Color(acct.colorValue)
+                                          : cs.primary,
+                                      size: 40,
+                                    ),
+                                    title: Text(
+                                      titleStr,
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w700),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    subtitle: Text(
+                                      [
+                                        acct?.name ?? '',
+                                        if (qty > Decimal.zero &&
+                                            type != ActivityType.split)
+                                          '${DecimalUtils.formatQuantity(qty, privacyMode: settings.privacyMode)}${price > Decimal.zero ? ' @ ${DecimalUtils.formatCurrency(price, act.currency, privacyMode: settings.privacyMode)}' : ''}',
+                                        if (type == ActivityType.split)
+                                          '${act.quantity}:1 split',
+                                      ].where((s) => s.isNotEmpty).join(' · '),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          color: pColors.textMuted),
+                                    ),
+                                    trailing: Text(
+                                      cash > Decimal.zero
+                                          ? DecimalUtils.formatCurrency(
+                                              cash,
+                                              act.currency,
+                                              privacyMode: settings.privacyMode,
+                                            )
+                                          : (qty > Decimal.zero
+                                              ? '${DecimalUtils.formatQuantity(qty, maxDecimals: 6, privacyMode: settings.privacyMode)} ${asset?.symbol ?? ''}'
+                                              : '—'),
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 14,
+                                        color: switch (type) {
+                                          ActivityType.deposit ||
+                                          ActivityType.dividend ||
+                                          ActivityType.interest ||
+                                          ActivityType.credit ||
+                                          ActivityType.sell =>
+                                            pColors.gain,
+                                          ActivityType.withdrawal ||
+                                          ActivityType.fee ||
+                                          ActivityType.tax ||
+                                          ActivityType.buy =>
+                                            pColors.loss,
+                                          _ => cs.onSurface,
+                                        },
                                       ),
-                                    ],
-                                  ),
-                                  subtitle: Text(
-                                    [
-                                      acct?.name ?? '',
-                                      if (qty > Decimal.zero &&
-                                          type != ActivityType.split)
-                                        '${DecimalUtils.formatQuantity(qty, privacyMode: settings.privacyMode)} @ ${DecimalUtils.formatCurrency(price, act.currency, privacyMode: settings.privacyMode)}',
-                                      if (type == ActivityType.split)
-                                        '${act.quantity}:1 split',
-                                      if (fee > Decimal.zero)
-                                        'Fee ${DecimalUtils.formatCurrency(fee, act.currency)}',
-                                      if (tax > Decimal.zero)
-                                        'Tax ${DecimalUtils.formatCurrency(tax, act.currency)}',
-                                    ].where((s) => s.isNotEmpty).join(' · '),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                        fontSize: 12, color: pColors.textMuted),
-                                  ),
-                                  trailing: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Text(
-                                        DecimalUtils.formatCurrency(
-                                          cash,
-                                          act.currency,
-                                          privacyMode: settings.privacyMode,
-                                        ),
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 14.5,
-                                          color: switch (type) {
-                                            ActivityType.deposit ||
-                                            ActivityType.dividend ||
-                                            ActivityType.interest ||
-                                            ActivityType.credit =>
-                                              pColors.gain,
-                                            ActivityType.withdrawal ||
-                                            ActivityType.fee ||
-                                            ActivityType.tax =>
-                                              pColors.loss,
-                                            _ => cs.onSurface,
-                                          },
-                                        ),
-                                      ),
-                                      if (act.currency != settings.baseCurrency)
-                                        Text(
-                                          'FX ${act.fxRateToBase}',
-                                          style: TextStyle(
-                                            fontSize: 10.5,
-                                            color: pColors.textMuted,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                );
-                              }).toList(),
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
                             ),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
+                          ],
+                        );
+                      },
+                    ),
+            ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _MonthPill extends StatelessWidget {
+  const _MonthPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final pColors = PistachioColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          decoration: BoxDecoration(
+            color: selected ? cs.primary : pColors.cardSurface,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: 13,
+              color: selected ? cs.onPrimary : cs.onSurface,
+            ),
+          ),
+        ),
       ),
     );
   }

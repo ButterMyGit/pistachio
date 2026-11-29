@@ -442,6 +442,7 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
               children: [
                 DropdownButtonFormField<String>(
                   initialValue: settings.baseCurrency,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Base Portfolio Currency',
                   ),

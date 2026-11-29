@@ -756,8 +756,13 @@ class MarketDataService {
   Future<({String? sector, Map<String, double>? etfWeights})>
       fetchSectorMetadata(String symbol) async {
     final sym = symbol.trim().toUpperCase();
-    if (builtInEtfSectorWeights.containsKey(sym)) {
-      return (sector: 'ETF', etfWeights: builtInEtfSectorWeights[sym]);
+    final etfBuiltIn = FinancialSectors.lookupEtfWeights(sym);
+    if (etfBuiltIn != null) {
+      return (sector: 'ETF', etfWeights: etfBuiltIn);
+    }
+    final stockBuiltIn = FinancialSectors.lookupStockSector(sym);
+    if (stockBuiltIn != null) {
+      return (sector: stockBuiltIn, etfWeights: null);
     }
 
     try {

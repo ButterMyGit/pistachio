@@ -233,55 +233,8 @@ class AppDatabase extends _$AppDatabase {
       );
 
   Future<void> _seedDefaults() async {
-    final defaultCategories = [
-      CategoriesCompanion.insert(
-        id: 'cat-core',
-        name: 'Core Index',
-        iconName: const Value('charts.png'),
-        colorValue: const Value(0xFF63A355),
-      ),
-      CategoriesCompanion.insert(
-        id: 'cat-income',
-        name: 'Dividend Income',
-        iconName: const Value('money-bag.png'),
-        colorValue: const Value(0xFF26A69A),
-      ),
-      CategoriesCompanion.insert(
-        id: 'cat-growth',
-        name: 'Growth',
-        iconName: const Value('plant.png'),
-        colorValue: const Value(0xFF42A5F5),
-      ),
-      CategoriesCompanion.insert(
-        id: 'cat-hedge',
-        name: 'Hard Asset Hedge',
-        iconName: const Value('diamond.png'),
-        colorValue: const Value(0xFFD4AF37),
-      ),
-      CategoriesCompanion.insert(
-        id: 'cat-crypto',
-        name: 'Digital Sovereign',
-        iconName: const Value('crypto.png'),
-        colorValue: const Value(0xFFFFA726),
-      ),
-      CategoriesCompanion.insert(
-        id: 'cat-speculative',
-        name: 'Speculative',
-        iconName: const Value('lightning-bolt.png'),
-        colorValue: const Value(0xFFAB47BC),
-      ),
-      CategoriesCompanion.insert(
-        id: 'cat-retirement',
-        name: 'Retirement',
-        iconName: const Value('tree.png'),
-        colorValue: const Value(0xFF5C6BC0),
-      ),
-    ];
-    for (final cat in defaultCategories) {
-      await into(categories).insertOnConflictUpdate(cat);
-    }
-
-    // Seed built-in Precious Metals assets for easy quick-add
+    // Tags/categories are created exclusively by the user (never auto-seeded).
+    // Seed built-in Precious Metals assets for easy quick-add.
     final defaultMetals = [
       AssetsCompanion.insert(
         id: 'asset-xau',

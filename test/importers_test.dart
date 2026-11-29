@@ -181,5 +181,60 @@ L6,RSTK1,2025-01-10 00:00:00,staking,,currency,ETH.S,0.00012000,0.00,0.03212000
       expect(internal.symbol, 'BTC');
       expect(internal.quantity, Decimal.parse('0.001'));
     });
+
+    test('Robinhood CSV preserves same-day identical deposits, pairs CDIV+DRIP, and parses options & REC', () {
+      const csv = '''
+"Activity Date","Process Date","Settle Date","Instrument","Description","Trans Code","Quantity","Price","Amount"
+"9/24/2026","9/24/2026","9/25/2026","AVGO","Broadcom
+CUSIP: 11135F101
+Dividend Reinvestment","Buy","0.000688","\$348.60","(\$0.24)"
+"9/23/2026","9/23/2026","9/23/2026","AVGO","Cash Div: R/D 2026-09-21","CDIV","","","\$0.24"
+"8/7/2026","8/7/2026","8/10/2026","CCL","Option Expiration for CCL 8/7/2026 Call \$30.00","OEXP","1S","",""
+"6/30/2026","6/30/2026","7/1/2026","CCL","CCL 8/7/2026 Call \$30.00","BTO","1","\$1.70","(\$170.04)"
+"6/17/2026","6/17/2026","6/18/2026","AVGO","AVGO 6/18/2026 Call \$415.00","STC","1","\$0.71","\$70.94"
+"6/17/2026","6/17/2026","6/18/2026","AVGO","AVGO 6/18/2026 Call \$415.00","BTO","1","\$0.59","(\$59.04)"
+"6/12/2026","6/12/2026","6/12/2026","","External debit card transfer","DCF","","","\$100.00"
+"6/12/2026","6/12/2026","6/12/2026","","Transfer from Brokerage to Brokerage","ITRF","","","\$100.00"
+"11/28/2025","11/28/2025","11/28/2025","","External debit card transfer - withdrawal fee","DCF","","","(\$2.52)"
+"7/23/2025","7/23/2025","7/23/2025","LLY","Eli Lilly","REC","0.0067","",""
+''';
+
+      final res = CsvImporters.parseRobinhoodCsv(csvContent: csv, accountId: 'rh1');
+      // 10 CSV rows -> 9 activities (CDIV merged into next-day DRIP Buy)
+      expect(res.rows.length, 9);
+
+      // Both same-day $100 deposits MUST have distinct dedupe hashes!
+      final sameDayDeposits = res.rows
+          .where((r) =>
+              r.activityType == ActivityType.deposit &&
+              r.cashAmount == Decimal.parse('100.00'))
+          .toList();
+      expect(sameDayDeposits.length, 2);
+      expect(sameDayDeposits[0].dedupeHash, isNot(sameDayDeposits[1].dedupeHash));
+
+      // Options BTO + OEXP share the exact same normalized OCC contract symbol
+      final cclRows =
+          res.rows.where((r) => r.symbol == 'CCL260807C00030000').toList();
+      expect(cclRows.length, 2);
+      expect(cclRows[0].symbol, cclRows[1].symbol);
+      expect(cclRows.firstWhere((r) => r.activityType == ActivityType.sell).quantity,
+          Decimal.one);
+
+      // Withdrawal fee DCF parsed as fee, REC parsed as external transfer in
+      expect(res.rows.any((r) => r.activityType == ActivityType.fee), isTrue);
+      expect(
+        res.rows.any((r) =>
+            r.activityType == ActivityType.transferExternalIn &&
+            r.symbol == 'LLY'),
+        isTrue,
+      );
+      expect(
+        res.rows.any((r) =>
+            r.activityType == ActivityType.dividend &&
+            r.isDrip &&
+            r.symbol == 'AVGO'),
+        isTrue,
+      );
+    });
   });
 }

@@ -21,6 +21,7 @@ class AppSettings {
     this.privacyMode = false,
     this.biometricLock = false,
     this.lastRefreshIso,
+    this.defaultAccountId,
   });
 
   final String baseCurrency;
@@ -31,6 +32,7 @@ class AppSettings {
   final bool privacyMode;
   final bool biometricLock;
   final String? lastRefreshIso;
+  final String? defaultAccountId;
 
   Color get accentColor => Color(accentColorValue);
 
@@ -43,6 +45,8 @@ class AppSettings {
     bool? privacyMode,
     bool? biometricLock,
     String? lastRefreshIso,
+    String? defaultAccountId,
+    bool clearDefaultAccount = false,
   }) {
     return AppSettings(
       baseCurrency: baseCurrency ?? this.baseCurrency,
@@ -53,6 +57,9 @@ class AppSettings {
       privacyMode: privacyMode ?? this.privacyMode,
       biometricLock: biometricLock ?? this.biometricLock,
       lastRefreshIso: lastRefreshIso ?? this.lastRefreshIso,
+      defaultAccountId: clearDefaultAccount
+          ? null
+          : (defaultAccountId ?? this.defaultAccountId),
     );
   }
 }
@@ -75,6 +82,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
       privacyMode: prefs.getBool('privacyMode') ?? false,
       biometricLock: prefs.getBool('biometricLock') ?? false,
       lastRefreshIso: prefs.getString('lastRefreshIso'),
+      defaultAccountId: prefs.getString('defaultAccountId'),
     );
   }
 
@@ -91,7 +99,18 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
     if (next.lastRefreshIso != null) {
       await prefs.setString('lastRefreshIso', next.lastRefreshIso!);
     }
+    if (next.defaultAccountId != null) {
+      await prefs.setString('defaultAccountId', next.defaultAccountId!);
+    } else {
+      await prefs.remove('defaultAccountId');
+    }
   }
+
+  Future<void> setDefaultAccount(String? accountId) => update(
+        accountId == null
+            ? state.copyWith(clearDefaultAccount: true)
+            : state.copyWith(defaultAccountId: accountId),
+      );
 
   Future<void> togglePrivacy() => update(state.copyWith(privacyMode: !state.privacyMode));
 }
@@ -325,3 +344,89 @@ final marketRefreshProvider =
     StateNotifierProvider<MarketRefreshNotifier, RefreshState>(
   (ref) => MarketRefreshNotifier(ref),
 );
+
+/// Normalized percentage-return time series per held symbol for the Analytics
+/// Asset Performance Comparison chart.
+class AssetPerfSeries {
+  const AssetPerfSeries({
+    required this.symbol,
+    required this.name,
+    required this.points, // (date, percentChangeFromStart)
+    required this.totalReturnPercent,
+  });
+
+  final String symbol;
+  final String name;
+  final List<({DateTime date, double pct})> points;
+  final double totalReturnPercent;
+}
+
+final assetComparisonProvider =
+    FutureProvider<Map<String, AssetPerfSeries>>((ref) async {
+  final db = ref.watch(databaseProvider);
+  final portfolio = ref.watch(portfolioProvider);
+  final range = ref.watch(netWorthRangeProvider);
+  final quotes = ref.watch(quotesMapProvider);
+
+  // Deduplicate held assets by symbol
+  final heldBySym = <String, String>{};
+  for (final h in portfolio.holdings) {
+    heldBySym[h.asset.symbol.toUpperCase()] = h.asset.name;
+  }
+  if (heldBySym.isEmpty) return const {};
+
+  final allHist = await db.select(db.historicalPrices).get();
+  final bySym = <String, Map<String, double>>{};
+  for (final r in allHist) {
+    final sym = r.symbol.toUpperCase();
+    if (!heldBySym.containsKey(sym)) continue;
+    final val = double.tryParse(r.closePrice);
+    if (val != null && val > 0) {
+      bySym.putIfAbsent(sym, () => {})[r.dateKey] = val;
+    }
+  }
+
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final start = switch (range) {
+    NetWorthRange.all => DateTime(2020, 1, 1),
+    NetWorthRange.ytd => DateTime(today.year, 1, 1),
+    _ => today.subtract(Duration(days: range.days)),
+  };
+  final startKey = MarketDataService.dateKeyOf(start);
+  final todayKey = MarketDataService.dateKeyOf(today);
+
+  final result = <String, AssetPerfSeries>{};
+  for (final entry in heldBySym.entries) {
+    final sym = entry.key;
+    final hist = Map<String, double>.from(bySym[sym] ?? {});
+    final liveQ = quotes[sym];
+    if (liveQ != null) {
+      final lp = double.tryParse(liveQ.price);
+      if (lp != null && lp > 0) hist[todayKey] = lp;
+    }
+    final keys = hist.keys.where((k) => k.compareTo(startKey) >= 0).toList()
+      ..sort();
+    if (keys.length < 2) continue;
+
+    final basePrice = hist[keys.first]!;
+    if (basePrice <= 0) continue;
+
+    final pts = <({DateTime date, double pct})>[];
+    for (final k in keys) {
+      final dt = DateTime.tryParse(k);
+      if (dt == null) continue;
+      final pct = ((hist[k]! - basePrice) / basePrice) * 100.0;
+      pts.add((date: dt, pct: pct));
+    }
+    if (pts.length >= 2) {
+      result[sym] = AssetPerfSeries(
+        symbol: sym,
+        name: entry.value,
+        points: pts,
+        totalReturnPercent: pts.last.pct,
+      );
+    }
+  }
+  return result;
+});

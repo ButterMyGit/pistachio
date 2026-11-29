@@ -241,6 +241,46 @@ class CashValidationResult {
 }
 
 class AccountingEngine {
+  /// Causal ordering for activities sharing the exact same timestamp
+  /// (e.g. brokerage CSV rows with date-only timestamps: deposits/inflows before
+  /// buys/BTO, buys before splits/transfers/sells/STC, outflows/fees last).
+  static int compareActivities(Activity a, Activity b) {
+    final t = a.timestamp.compareTo(b.timestamp);
+    if (t != 0) return t;
+    final pa = _sameTimestampPriority(ActivityType.fromDb(a.activityType));
+    final pb = _sameTimestampPriority(ActivityType.fromDb(b.activityType));
+    if (pa != pb) return pa.compareTo(pb);
+    final c = a.createdAt.compareTo(b.createdAt);
+    if (c != 0) return c;
+    return a.id.compareTo(b.id);
+  }
+
+  static int _sameTimestampPriority(ActivityType type) {
+    switch (type) {
+      case ActivityType.deposit:
+      case ActivityType.credit:
+      case ActivityType.interest:
+      case ActivityType.transferExternalIn:
+        return 0;
+      case ActivityType.dividend:
+        return 1;
+      case ActivityType.buy:
+      case ActivityType.fundConversion:
+        return 2;
+      case ActivityType.split:
+        return 3;
+      case ActivityType.transferInternal:
+        return 4;
+      case ActivityType.sell:
+      case ActivityType.transferExternalOut:
+        return 5;
+      case ActivityType.fee:
+      case ActivityType.tax:
+      case ActivityType.withdrawal:
+        return 6;
+    }
+  }
+
   /// Lookup FX multiplier converting 1 [fromCurrency] into [toCurrency].
   static Decimal resolveFxRate(
     String fromCurrency,
@@ -298,18 +338,13 @@ class AccountingEngine {
     final accountMap = {for (final a in accounts) a.id: a};
     final assetMap = {for (final a in assets) a.id: a};
 
-    // Sort strictly chronologically (timestamp asc, createdAt asc, id asc)
+    // Sort strictly chronologically, using causal priority when timestamps tie
+    // (e.g. same-day deposit before buy, same-day buy/BTO before sell/STC).
     final sorted = List<Activity>.from(activities);
     if (asOf != null) {
       sorted.removeWhere((a) => a.timestamp.isAfter(asOf));
     }
-    sorted.sort((a, b) {
-      final t = a.timestamp.compareTo(b.timestamp);
-      if (t != 0) return t;
-      final c = a.createdAt.compareTo(b.createdAt);
-      if (c != 0) return c;
-      return a.id.compareTo(b.id);
-    });
+    sorted.sort(compareActivities);
 
     // Cash balances: accountId -> currency -> exact quantized Decimal
     final cashMap = <String, Map<String, Decimal>>{
@@ -954,7 +989,7 @@ class AccountingEngine {
       if (upTo != null) {
         sorted.removeWhere((a) => a.timestamp.isAfter(upTo));
       }
-      sorted.sort((a, b) => a.timestamp.compareTo(b.timestamp));
+      sorted.sort(compareActivities);
 
       for (final a in sorted) {
         final type = ActivityType.fromDb(a.activityType);
@@ -1076,7 +1111,7 @@ class AccountingEngine {
             (a.assetId == assetId || a.counterpartyAssetId == assetId) &&
             (a.accountId == accountId || a.counterpartyAccountId == accountId))
         .toList()
-      ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+      ..sort(compareActivities);
 
     for (final a in sorted) {
       final type = ActivityType.fromDb(a.activityType);
@@ -1131,41 +1166,54 @@ class AccountingEngine {
     required Map<String, Decimal> equitiesMap,
     required Map<String, Decimal> fullMap,
   }) {
+    Map<String, dynamic>? rawWeights;
     if (asset.sectorWeightsJson != null && asset.sectorWeightsJson!.isNotEmpty) {
       try {
-        final decoded = jsonDecode(asset.sectorWeightsJson!) as Map<String, dynamic>;
-        if (decoded.isNotEmpty) {
-          var totalWeight = Decimal.zero;
-          final parsedWeights = <String, Decimal>{};
-          decoded.forEach((k, v) {
-            final w = DecimalUtils.parse(v.toString());
-            if (w > Decimal.zero) {
-              final norm = FinancialSectors.normalize(k);
-              parsedWeights[norm] = (parsedWeights[norm] ?? Decimal.zero) + w;
-              totalWeight += w;
-            }
-          });
-          if (totalWeight > Decimal.zero) {
-            for (final e in parsedWeights.entries) {
-              final share = DecimalUtils.quantizeCash(
-                DecimalUtils.rationalToDecimal(
-                  valueBase.toRational() *
-                      (e.value.toRational() / totalWeight.toRational()),
-                  scale: 6,
-                ),
-                baseCurrency,
-              );
-              equitiesMap[e.key] = (equitiesMap[e.key] ?? Decimal.zero) + share;
-              fullMap[e.key] = (fullMap[e.key] ?? Decimal.zero) + share;
-            }
-            return;
-          }
-        }
+        rawWeights = jsonDecode(asset.sectorWeightsJson!) as Map<String, dynamic>;
       } catch (_) {}
     }
-    final sector = FinancialSectors.normalize(asset.sector);
-    equitiesMap[sector] = (equitiesMap[sector] ?? Decimal.zero) + valueBase;
-    fullMap[sector] = (fullMap[sector] ?? Decimal.zero) + valueBase;
+    // Fallback to built-in ETF / index fund look-through weights (VOO, SWPPX, SPMO, QQQ, etc.)
+    if ((rawWeights == null || rawWeights.isEmpty) && !asset.manualSectorOverride) {
+      final builtInEtf = FinancialSectors.lookupEtfWeights(asset.symbol);
+      if (builtInEtf != null) {
+        rawWeights = builtInEtf.map((k, v) => MapEntry(k, v));
+      }
+    }
+
+    if (rawWeights != null && rawWeights.isNotEmpty) {
+      var totalWeight = Decimal.zero;
+      final parsedWeights = <String, Decimal>{};
+      rawWeights.forEach((k, v) {
+        final w = DecimalUtils.parse(v.toString());
+        if (w > Decimal.zero) {
+          final norm = FinancialSectors.normalize(k);
+          parsedWeights[norm] = (parsedWeights[norm] ?? Decimal.zero) + w;
+          totalWeight += w;
+        }
+      });
+      if (totalWeight > Decimal.zero) {
+        for (final e in parsedWeights.entries) {
+          final share = DecimalUtils.quantizeCash(
+            DecimalUtils.rationalToDecimal(
+              valueBase.toRational() *
+                  (e.value.toRational() / totalWeight.toRational()),
+              scale: 6,
+            ),
+            baseCurrency,
+          );
+          equitiesMap[e.key] = (equitiesMap[e.key] ?? Decimal.zero) + share;
+          fullMap[e.key] = (fullMap[e.key] ?? Decimal.zero) + share;
+        }
+        return;
+      }
+    }
+
+    // Fallback to built-in stock GICS sector if asset.sector is blank
+    final resolvedSector = asset.sector.trim().isNotEmpty
+        ? FinancialSectors.normalize(asset.sector)
+        : (FinancialSectors.lookupStockSector(asset.symbol) ?? 'Other Equity');
+    equitiesMap[resolvedSector] = (equitiesMap[resolvedSector] ?? Decimal.zero) + valueBase;
+    fullMap[resolvedSector] = (fullMap[resolvedSector] ?? Decimal.zero) + valueBase;
   }
 
   static List<String> _parseLotIds(String? jsonStr) {

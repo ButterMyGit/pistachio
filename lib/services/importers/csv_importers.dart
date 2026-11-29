@@ -264,6 +264,7 @@ class CsvImporters {
     // Sort chronologically so running share quantities are exact when resolving Schwab splits!
     rawEntries.sort((a, b) => a.ts.compareTo(b.ts));
     final runningShares = <String, Decimal>{};
+    final rowOccurrence = <String, int>{};
 
     for (final e in rawEntries) {
       final actionRaw = e.actionRaw;
@@ -371,6 +372,10 @@ class CsvImporters {
         }
       }
 
+      final baseSig =
+          '${ts.toIso8601String().substring(0, 10)}|${type.dbValue}|$symbol|$effectiveQty|$cashAmount';
+      final occ = (rowOccurrence[baseSig] ?? 0) + 1;
+      rowOccurrence[baseSig] = occ;
       final hash = ImportUtils.computeDedupeHash(
         source: ImportSource.schwabCsv.dbValue,
         accountId: accountId,
@@ -380,6 +385,7 @@ class CsvImporters {
         quantity: effectiveQty,
         cashAmount: cashAmount,
         currency: 'USD',
+        externalRef: occ > 1 ? '$baseSig#$occ' : null,
       );
 
       rows.add(
@@ -451,6 +457,20 @@ class CsvImporters {
     final priceCol = col('price');
     final amtCol = col('amount');
 
+    // Pass 1: collect rows so we can pair CDIV + next-day "Dividend Reinvestment" Buy into 1 DRIP
+    final rawRows = <({
+      int lineNum,
+      DateTime ts,
+      String code,
+      String symbol,
+      String desc,
+      Decimal qty,
+      Decimal price,
+      Decimal rawAmt,
+    })>[];
+
+    final dripBuyMatchKeys = <String>{};
+
     for (var i = headerIdx + 1; i < table.length; i++) {
       final r = table[i];
       if (r.isEmpty) continue;
@@ -462,25 +482,91 @@ class CsvImporters {
       final code = _cell(r, codeCol).toUpperCase();
       final symbol = _cell(r, instCol).toUpperCase();
       final desc = _cell(r, descCol).replaceAll('\n', ' ').trim();
-      final qty = DecimalUtils.parse(_cell(r, qtyCol)).abs();
+      final qtyRaw = _cell(r, qtyCol).replaceAll(RegExp(r'[Ss]$'), '');
+      final qty = DecimalUtils.parse(qtyRaw).abs();
       final price = DecimalUtils.parse(_cell(r, priceCol)).abs();
       final rawAmt = DecimalUtils.parse(_cell(r, amtCol));
+
+      if (code == 'BUY' &&
+          desc.toLowerCase().contains('dividend reinvestment') &&
+          symbol.isNotEmpty) {
+        final keyAmt = DecimalUtils.quantizeCash(rawAmt.abs(), 'USD');
+        // CDIV is usually 0 or 1-2 days before the DRIP Buy
+        for (var d = 0; d <= 3; d++) {
+          final day = ts.subtract(Duration(days: d));
+          dripBuyMatchKeys
+              .add('${day.toIso8601String().substring(0, 10)}|$symbol|$keyAmt');
+        }
+      }
+
+      rawRows.add((
+        lineNum: i + 1,
+        ts: ts,
+        code: code,
+        symbol: symbol,
+        desc: desc,
+        qty: qty,
+        price: price,
+        rawAmt: rawAmt,
+      ));
+    }
+
+    rawRows.sort((a, b) => a.ts.compareTo(b.ts));
+    final rhOccurrence = <String, int>{};
+
+    for (final e in rawRows) {
+      final code = e.code;
+      var symbol = e.symbol;
+      final desc = e.desc;
+      final qty = e.qty;
+      final price = e.price;
+      final rawAmt = e.rawAmt;
       final absAmt = rawAmt.abs();
+      final ts = e.ts;
+
+      // Skip CDIV cash credit twin when paired with a "Dividend Reinvestment" Buy
+      if (code == 'CDIV' && symbol.isNotEmpty) {
+        final k =
+            '${ts.toIso8601String().substring(0, 10)}|$symbol|${DecimalUtils.quantizeCash(absAmt, 'USD')}';
+        if (dripBuyMatchKeys.contains(k)) {
+          continue;
+        }
+      }
 
       ActivityType? type;
       var isDrip = false;
 
       switch (code) {
         case 'BUY':
-          type = ActivityType.buy;
+          if (desc.toLowerCase().contains('dividend reinvestment')) {
+            type = ActivityType.dividend;
+            isDrip = true;
+          } else {
+            type = ActivityType.buy;
+          }
         case 'SELL':
           type = ActivityType.sell;
+        case 'BTO':
+          // Option Buy-To-Open: give option contract a unique symbol from description
+          type = ActivityType.buy;
+          symbol = _robinhoodOptionSymbol(symbol, desc);
+        case 'STC':
+          type = ActivityType.sell;
+          symbol = _robinhoodOptionSymbol(symbol, desc);
+        case 'OEXP':
+          type = ActivityType.sell;
+          symbol = _robinhoodOptionSymbol(symbol, desc);
         case 'CDIV':
           type = ActivityType.dividend;
         case 'DRIP':
-        case 'REC':
           type = ActivityType.dividend;
           isDrip = true;
+        case 'REC':
+          // Free stock bonus / share receipt (e.g. sign-up bonus LLY)
+          type = absAmt == Decimal.zero
+              ? ActivityType.transferExternalIn
+              : ActivityType.dividend;
+          isDrip = absAmt > Decimal.zero;
         case 'INT':
         case 'SLIP':
           type = ActivityType.interest;
@@ -489,9 +575,13 @@ class CsvImporters {
         case 'ITRF':
         case 'WIRE':
         case 'DCF':
-          type = rawAmt >= Decimal.zero
-              ? ActivityType.deposit
-              : ActivityType.withdrawal;
+          if (desc.toLowerCase().contains('fee')) {
+            type = ActivityType.fee;
+          } else {
+            type = rawAmt >= Decimal.zero
+                ? ActivityType.deposit
+                : ActivityType.withdrawal;
+          }
         case 'SPL':
         case 'SPLIT':
           type = ActivityType.split;
@@ -519,7 +609,7 @@ class CsvImporters {
                   : ActivityType.withdrawal);
         default:
           if (code.isNotEmpty) {
-            warnings.add('Row ${i + 1}: Skipped Robinhood code "$code"');
+            warnings.add('Row ${e.lineNum}: Skipped Robinhood code "$code"');
           }
           continue;
       }
@@ -528,6 +618,10 @@ class CsvImporters {
           {'BTC', 'ETH', 'DOGE', 'SOL', 'LTC', 'USDC', 'SHIB', 'AVAX'}
               .contains(symbol);
 
+      final baseSig =
+          '${ts.toIso8601String().substring(0, 10)}|${type.dbValue}|$symbol|$qty|$absAmt';
+      final occ = (rhOccurrence[baseSig] ?? 0) + 1;
+      rhOccurrence[baseSig] = occ;
       final hash = ImportUtils.computeDedupeHash(
         source: ImportSource.robinhoodCsv.dbValue,
         accountId: accountId,
@@ -537,6 +631,7 @@ class CsvImporters {
         quantity: qty,
         cashAmount: absAmt,
         currency: 'USD',
+        externalRef: occ > 1 ? '$baseSig#$occ' : null,
       );
 
       rows.add(
@@ -1061,6 +1156,23 @@ class CsvImporters {
       warnings: warnings,
       duplicateHashes: existingHashes,
     );
+  }
+
+  static String _robinhoodOptionSymbol(String baseSymbol, String desc) {
+    // Match "SOFI 7/17/2026 Call $19.00" or "Option Expiration for CCL 8/7/2026 Call $30.00"
+    final m = RegExp(
+      r'([A-Z]+)\s+(\d{1,2})/(\d{1,2})/(\d{4})\s+(Call|Put)\s+\$?([\d.]+)',
+      caseSensitive: false,
+    ).firstMatch(desc);
+    if (m == null) return '${baseSymbol}_OPT';
+    final sym = m.group(1)!.toUpperCase();
+    final mo = m.group(2)!.padLeft(2, '0');
+    final dy = m.group(3)!.padLeft(2, '0');
+    final yr = m.group(4)!.substring(2);
+    final cp = m.group(5)!.toUpperCase().startsWith('C') ? 'C' : 'P';
+    final strikeNum = (double.tryParse(m.group(6)!) ?? 0) * 1000;
+    final strike = strikeNum.round().toString().padLeft(8, '0');
+    return '$sym$yr$mo$dy$cp$strike';
   }
 
   static List<String> extractHeaders(String csvContent) {

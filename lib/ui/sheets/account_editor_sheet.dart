@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pistachio/core/money.dart';
 import 'package:pistachio/data/db/app_database.dart';
@@ -8,6 +9,7 @@ import 'package:pistachio/state/app_providers.dart';
 import 'package:pistachio/theme/cashew_icons.dart';
 import 'package:pistachio/theme/cashew_theme.dart';
 import 'package:pistachio/ui/widgets/cashew_cards.dart';
+import 'package:pistachio/ui/widgets/tag_picker_widget.dart';
 import 'package:uuid/uuid.dart';
 
 Future<Account?> showAccountEditorSheet(
@@ -27,7 +29,8 @@ class _AccountEditorSheet extends ConsumerStatefulWidget {
   final Account? existing;
 
   @override
-  ConsumerState<_AccountEditorSheet> createState() => _AccountEditorSheetState();
+  ConsumerState<_AccountEditorSheet> createState() =>
+      _AccountEditorSheetState();
 }
 
 class _AccountEditorSheetState extends ConsumerState<_AccountEditorSheet> {
@@ -42,7 +45,7 @@ class _AccountEditorSheetState extends ConsumerState<_AccountEditorSheet> {
   late CostBasisMethod _costBasis;
   late DividendBehavior _dividendBehavior;
   late bool _defaultDrip;
-  final Set<String> _selectedCategoryIds = {};
+  Set<String> _selectedCategoryIds = {};
 
   @override
   void initState() {
@@ -59,7 +62,8 @@ class _AccountEditorSheetState extends ConsumerState<_AccountEditorSheet> {
       _costBasis = CostBasisMethod.fromDb(e.costBasisMethod);
       _dividendBehavior = DividendBehavior.fromDb(e.dividendBehavior);
       _defaultDrip = e.defaultDrip;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _loadExistingCats(e.id));
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _loadExistingCats(e.id));
     } else {
       _accountType = AccountType.brokerage;
       _currency = ref.read(appSettingsProvider).baseCurrency;
@@ -78,7 +82,7 @@ class _AccountEditorSheetState extends ConsumerState<_AccountEditorSheet> {
         .get();
     if (mounted) {
       setState(() {
-        _selectedCategoryIds.addAll(rows.map((r) => r.categoryId));
+        _selectedCategoryIds = rows.map((r) => r.categoryId).toSet();
       });
     }
   }
@@ -117,6 +121,7 @@ class _AccountEditorSheetState extends ConsumerState<_AccountEditorSheet> {
             defaultDrip: Value(_defaultDrip),
             defaultTaxRate: Value(taxRate),
             notes: Value(_notesCtrl.text.trim()),
+            sortOrder: Value(widget.existing?.sortOrder ?? 0),
           ),
         );
 
@@ -139,15 +144,18 @@ class _AccountEditorSheetState extends ConsumerState<_AccountEditorSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final categories = ref.watch(categoriesStreamProvider).valueOrNull ?? [];
+    final pColors = PistachioColors.of(context);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(20, 12, 20, bottomInset + 20),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+    return DraggableScrollableSheet(
+      initialChildSize: 0.88,
+      maxChildSize: 0.96,
+      minChildSize: 0.5,
+      expand: false,
+      builder: (_, scrollCtrl) => Padding(
+        padding: EdgeInsets.fromLTRB(18, 10, 18, bottomInset + 18),
+        child: ListView(
+          controller: scrollCtrl,
           children: [
             Center(
               child: Container(
@@ -159,15 +167,16 @@ class _AccountEditorSheetState extends ConsumerState<_AccountEditorSheet> {
                 ),
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
             Row(
               children: [
                 CashewIcons.badge(_iconName, color: _color, size: 46),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    widget.existing == null ? 'New Investment Account' : 'Edit Account',
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                    widget.existing == null ? 'New Account' : 'Edit Account',
+                    style: const TextStyle(
+                        fontSize: 20, fontWeight: FontWeight.w700),
                   ),
                 ),
                 IconButton(
@@ -176,197 +185,249 @@ class _AccountEditorSheetState extends ConsumerState<_AccountEditorSheet> {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _nameCtrl,
-              textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(
-                labelText: 'Account Name',
-                hintText: 'e.g. Schwab Roth IRA, Kraken, Physical Gold Safe',
-              ),
-            ),
             const SizedBox(height: 14),
-            const Text('Account Type', style: TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: AccountType.values.map((t) {
-                final selected = _accountType == t;
-                return ChoiceChip(
-                  label: Text(t.label),
-                  selected: selected,
-                  onSelected: (_) => setState(() {
-                    _accountType = t;
-                    if (widget.existing == null) {
-                      _iconName = t.defaultIcon;
-                    }
-                  }),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 14),
-            DropdownButtonFormField<String>(
-              initialValue: _currency,
-              decoration: const InputDecoration(labelText: 'Default Currency'),
-              items: Currencies.popularCodes
-                  .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                  .toList(),
-              onChanged: (v) {
-                if (v != null) setState(() => _currency = v);
-              },
-            ),
-            const SizedBox(height: 14),
-            const Text('Accent Color', style: TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: PistachioPalettes.accentColors.map((c) {
-                final sel = c.toARGB32() == _color.toARGB32();
-                return GestureDetector(
-                  onTap: () => setState(() => _color = c),
-                  child: Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: c,
-                      shape: BoxShape.circle,
-                      border: sel
-                          ? Border.all(
-                              color: Theme.of(context).colorScheme.onSurface,
-                              width: 3,
-                            )
-                          : null,
+
+            // Section 1: Account Details Card
+            CashewCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Account Details',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          color: pColors.textMuted)),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _nameCtrl,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      labelText: 'Account Name',
+                      hintText: 'e.g. Schwab Roth IRA, Trezor, Gold Vault',
                     ),
-                    child: sel
-                        ? const Icon(Icons.check_rounded, color: Colors.white, size: 18)
-                        : null,
                   ),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 14),
-            const Text('Icon (Cashew Pack)', style: TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: 54,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: CashewIcons.all.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (_, idx) {
-                  final icon = CashewIcons.all[idx];
-                  final sel = icon == _iconName;
-                  return GestureDetector(
-                    onTap: () => setState(() => _iconName = icon),
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: sel ? _color : Colors.transparent,
-                          width: 2,
-                        ),
-                      ),
-                      child: CashewIcons.badge(icon, color: _color, size: 42),
-                    ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(height: 10),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              title: const Text(
-                'Advanced Options (Cost Basis, Dividends, Tags)',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-              ),
-              children: [
-                const SizedBox(height: 6),
-                TextField(
-                  controller: _taxCtrl,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(
-                    labelText: 'Default Dividend Tax %',
-                    suffixText: '%',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<CostBasisMethod>(
-                  initialValue: _costBasis,
-                  decoration:
-                      const InputDecoration(labelText: 'Cost Basis Method'),
-                  items: CostBasisMethod.values
-                      .map((m) =>
-                          DropdownMenuItem(value: m, child: Text(m.label)))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setState(() => _costBasis = v);
-                  },
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<DividendBehavior>(
-                  initialValue: _dividendBehavior,
-                  decoration: const InputDecoration(
-                      labelText: 'Auto-Dividend Behavior'),
-                  items: DividendBehavior.values
-                      .map((b) =>
-                          DropdownMenuItem(value: b, child: Text(b.label)))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setState(() => _dividendBehavior = v);
-                  },
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Default DRIP (Reinvest Dividends)'),
-                  value: _defaultDrip,
-                  onChanged: (v) => setState(() => _defaultDrip = v),
-                ),
-                if (categories.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: categories.map((cat) {
-                        final sel = _selectedCategoryIds.contains(cat.id);
-                        return CategoryChipBadge(
-                          name: cat.name,
-                          iconName: cat.iconName,
-                          color: Color(cat.colorValue),
-                          selected: sel,
-                          onTap: () => setState(() {
-                            if (sel) {
-                              _selectedCategoryIds.remove(cat.id);
-                            } else {
-                              _selectedCategoryIds.add(cat.id);
-                            }
-                          }),
-                        );
-                      }).toList(),
-                    ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: _currency,
+                    isExpanded: true,
+                    decoration:
+                        const InputDecoration(labelText: 'Default Currency'),
+                    items: Currencies.popularCodes
+                        .map((c) => DropdownMenuItem(
+                              value: c,
+                              child: Text('$c · ${Currencies.metaOf(c).name}',
+                                  overflow: TextOverflow.ellipsis),
+                            ))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setState(() => _currency = v);
+                    },
                   ),
                 ],
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _notesCtrl,
-                  decoration:
-                      const InputDecoration(labelText: 'Notes (optional)'),
-                  maxLines: 2,
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // Section 2: Account Type Card (clear visual separation!)
+            CashewCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Account Type',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          color: pColors.textMuted)),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: AccountType.values.map((t) {
+                      final selected = _accountType == t;
+                      return ChoiceChip(
+                        label: Text(t.label),
+                        selected: selected,
+                        onSelected: (_) {
+                          HapticFeedback.selectionClick();
+                          setState(() {
+                            _accountType = t;
+                            if (widget.existing == null) {
+                              _iconName = t.defaultIcon;
+                            }
+                          });
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // Section 3: Appearance Card (Color + Clean Modal Icon Grid Picker)
+            CashewCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Appearance',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          color: pColors.textMuted)),
+                  const SizedBox(height: 12),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: CashewIcons.badge(_iconName,
+                        color: _color, size: 46, borderRadius: 15),
+                    title: const Text('Account Icon',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: Text('Tap to choose from icon gallery',
+                        style:
+                            TextStyle(fontSize: 12, color: pColors.textMuted)),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () async {
+                      final picked = await showCashewIconPickerSheet(
+                        context,
+                        currentIcon: _iconName,
+                        accentColor: _color,
+                      );
+                      if (picked != null && mounted) {
+                        setState(() => _iconName = picked);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: PistachioPalettes.accentColors.map((c) {
+                      final sel = c.toARGB32() == _color.toARGB32();
+                      return GestureDetector(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() => _color = c);
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: c,
+                            shape: BoxShape.circle,
+                            border: sel
+                                ? Border.all(
+                                    color:
+                                        Theme.of(context).colorScheme.onSurface,
+                                    width: 3,
+                                  )
+                                : null,
+                          ),
+                          child: sel
+                              ? const Icon(Icons.check_rounded,
+                                  color: Colors.white, size: 18)
+                              : null,
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // Section 4: Tags Card (shows ONLY applied tags + "+ Add Tag")
+            CashewCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Tags',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          color: pColors.textMuted)),
+                  const SizedBox(height: 8),
+                  AppliedTagsSection(
+                    selectedIds: _selectedCategoryIds,
+                    onChanged: (next) =>
+                        setState(() => _selectedCategoryIds = next),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // Section 5: Advanced Options Card (collapsed cleanly)
+            CashewCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+              child: ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const Text(
+                  'Advanced Options (Cost Basis, Dividends)',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                 ),
-                const SizedBox(height: 8),
-              ],
+                children: [
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: _taxCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Default Dividend Tax %',
+                      suffixText: '%',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<CostBasisMethod>(
+                    initialValue: _costBasis,
+                    isExpanded: true,
+                    decoration:
+                        const InputDecoration(labelText: 'Cost Basis Method'),
+                    items: CostBasisMethod.values
+                        .map((m) =>
+                            DropdownMenuItem(value: m, child: Text(m.label)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setState(() => _costBasis = v);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<DividendBehavior>(
+                    initialValue: _dividendBehavior,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                        labelText: 'Auto-Dividend Behavior'),
+                    items: DividendBehavior.values
+                        .map((b) =>
+                            DropdownMenuItem(value: b, child: Text(b.label)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setState(() => _dividendBehavior = v);
+                    },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Default DRIP (Reinvest Dividends)'),
+                    value: _defaultDrip,
+                    onChanged: (v) => setState(() => _defaultDrip = v),
+                  ),
+                  TextField(
+                    controller: _notesCtrl,
+                    decoration:
+                        const InputDecoration(labelText: 'Notes (optional)'),
+                    maxLines: 2,
+                  ),
+                  const SizedBox(height: 10),
+                ],
+              ),
             ),
             const SizedBox(height: 18),
             SizedBox(
               width: double.infinity,
               child: FilledButton(
                 onPressed: _save,
-                child: Text(widget.existing == null ? 'Create Account' : 'Save Changes'),
+                child: Text(widget.existing == null
+                    ? 'Create Account'
+                    : 'Save Changes'),
               ),
             ),
           ],

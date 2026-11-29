@@ -15,6 +15,7 @@ import 'package:pistachio/theme/cashew_theme.dart';
 import 'package:pistachio/ui/sheets/account_editor_sheet.dart';
 import 'package:pistachio/ui/sheets/quick_entry_sheet.dart';
 import 'package:pistachio/ui/widgets/cashew_cards.dart';
+import 'package:pistachio/ui/widgets/tag_picker_widget.dart';
 
 class AccountDetailScreen extends ConsumerWidget {
   const AccountDetailScreen({super.key, required this.accountId});
@@ -375,45 +376,34 @@ class AccountDetailScreen extends ConsumerWidget {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  const Text('Custom Categories / Tags',
+                  const Text('Tags',
                       style: TextStyle(fontWeight: FontWeight.w700)),
                   const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: allCategories.map((cat) {
-                      final isSel = selected.contains(cat.id);
-                      return CategoryChipBadge(
-                        name: cat.name,
-                        iconName: cat.iconName,
-                        color: Color(cat.colorValue),
-                        selected: isSel,
-                        onTap: () async {
-                          final db = ref.read(databaseProvider);
-                          if (isSel) {
-                            await (db.delete(db.holdingCategories)
-                                  ..where((t) =>
-                                      t.accountId.equals(accountId) &
-                                      t.assetId.equals(h.asset.id) &
-                                      t.categoryId.equals(cat.id)))
-                                .go();
-                            assignedCatIds.remove(cat.id);
-                          } else {
-                            await db
-                                .into(db.holdingCategories)
-                                .insertOnConflictUpdate(
-                                  HoldingCategoriesCompanion.insert(
-                                    accountId: accountId,
-                                    assetId: h.asset.id,
-                                    categoryId: cat.id,
-                                  ),
-                                );
-                            assignedCatIds.add(cat.id);
-                          }
-                          setSheetState(() {});
-                        },
-                      );
-                    }).toList(),
+                  AppliedTagsSection(
+                    selectedIds: selected,
+                    onChanged: (next) async {
+                      final db = ref.read(databaseProvider);
+                      await (db.delete(db.holdingCategories)
+                            ..where((t) =>
+                                t.accountId.equals(accountId) &
+                                t.assetId.equals(h.asset.id)))
+                          .go();
+                      for (final cid in next) {
+                        await db
+                            .into(db.holdingCategories)
+                            .insertOnConflictUpdate(
+                              HoldingCategoriesCompanion.insert(
+                                accountId: accountId,
+                                assetId: h.asset.id,
+                                categoryId: cid,
+                              ),
+                            );
+                      }
+                      assignedCatIds
+                        ..clear()
+                        ..addAll(next);
+                      setSheetState(() {});
+                    },
                   ),
                   const SizedBox(height: 14),
                   Text('Open Tax Lots (${h.openLots.length})',
