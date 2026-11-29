@@ -80,7 +80,6 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
   bool _isDrip = false;
   MetalWeightUnit _metalUnit = MetalWeightUnit.troyOz;
   bool _fetchingPrice = false;
-  bool _showMoreTypes = false;
   bool _showDetails = false;
   final List<_FieldEdited> _editOrder = [];
   Set<String> _selectedCategoryIds = {};
@@ -480,11 +479,234 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
     }
   }
 
+  ({IconData icon, Color color, String subtitle}) _typeMeta(
+      ActivityType type, BuildContext context) {
+    final pColors = PistachioColors.of(context);
+    final cs = Theme.of(context).colorScheme;
+    return switch (type) {
+      ActivityType.buy => (
+          icon: Icons.shopping_bag_rounded,
+          color: pColors.gain,
+          subtitle: 'Purchase shares, ETFs, crypto, or physical metals',
+        ),
+      ActivityType.sell => (
+          icon: Icons.sell_rounded,
+          color: pColors.loss,
+          subtitle: 'Sell holdings and credit cash to your account',
+        ),
+      ActivityType.deposit => (
+          icon: Icons.south_west_rounded,
+          color: pColors.gain,
+          subtitle: 'Add cash into this account',
+        ),
+      ActivityType.withdrawal => (
+          icon: Icons.north_east_rounded,
+          color: pColors.loss,
+          subtitle: 'Withdraw cash out of this account',
+        ),
+      ActivityType.transferInternal => (
+          icon: Icons.swap_horiz_rounded,
+          color: cs.primary,
+          subtitle: 'Move cash or assets between two of your accounts',
+        ),
+      ActivityType.dividend => (
+          icon: Icons.payments_rounded,
+          color: pColors.gain,
+          subtitle: 'Cash dividend or reinvested DRIP shares',
+        ),
+      ActivityType.interest => (
+          icon: Icons.percent_rounded,
+          color: const Color(0xFF26A69A),
+          subtitle: 'Cash interest or in-kind crypto staking reward',
+        ),
+      ActivityType.credit => (
+          icon: Icons.card_giftcard_rounded,
+          color: pColors.gain,
+          subtitle: 'Promotional credit, rebate, or bonus cash',
+        ),
+      ActivityType.transferExternalIn => (
+          icon: Icons.move_to_inbox_rounded,
+          color: const Color(0xFF42A5F5),
+          subtitle: 'Receive shares, crypto, or gift metals from outside',
+        ),
+      ActivityType.transferExternalOut => (
+          icon: Icons.outbox_rounded,
+          color: pColors.warning,
+          subtitle: 'Send assets to an external wallet or recipient',
+        ),
+      ActivityType.fundConversion => (
+          icon: Icons.currency_exchange_rounded,
+          color: const Color(0xFFAB47BC),
+          subtitle: 'Swap one asset or currency directly into another',
+        ),
+      ActivityType.split => (
+          icon: Icons.call_split_rounded,
+          color: const Color(0xFF5C6BC0),
+          subtitle: 'Multiply share count while preserving cost basis',
+        ),
+      ActivityType.fee => (
+          icon: Icons.receipt_long_rounded,
+          color: pColors.loss,
+          subtitle: 'Brokerage, withdrawal, or network transaction fee',
+        ),
+      ActivityType.tax => (
+          icon: Icons.account_balance_rounded,
+          color: pColors.loss,
+          subtitle: 'Dividend withholding or investment tax',
+        ),
+    };
+  }
+
+  Future<void> _showAllTypesSheet() async {
+    final pColors = PistachioColors.of(context);
+    final groups = <(String, List<ActivityType>)>[
+      (
+        'Trading',
+        [ActivityType.buy, ActivityType.sell, ActivityType.fundConversion],
+      ),
+      (
+        'Cash & Transfers',
+        [
+          ActivityType.deposit,
+          ActivityType.withdrawal,
+          ActivityType.transferInternal,
+          ActivityType.transferExternalIn,
+          ActivityType.transferExternalOut,
+        ],
+      ),
+      (
+        'Income & Rewards',
+        [ActivityType.dividend, ActivityType.interest, ActivityType.credit],
+      ),
+      (
+        'Corporate Actions & Costs',
+        [ActivityType.split, ActivityType.fee, ActivityType.tax],
+      ),
+    ];
+
+    final picked = await showModalBottomSheet<ActivityType>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: 0.78,
+        maxChildSize: 0.92,
+        minChildSize: 0.45,
+        expand: false,
+        builder: (_, ctrl) => ListView(
+          controller: ctrl,
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Theme.of(ctx).dividerColor,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                const Text(
+                  'Choose Transaction Type',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+                ),
+                const Spacer(),
+                IconButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            for (final group in groups) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 12, 4, 6),
+                child: Text(
+                  group.$1,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: pColors.textMuted,
+                  ),
+                ),
+              ),
+              CashewCard(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  children: group.$2.map((t) {
+                    final meta = _typeMeta(t, ctx);
+                    final sel = _type == t;
+                    return ListTile(
+                      leading: Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: meta.color.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: Icon(meta.icon, color: meta.color, size: 19),
+                      ),
+                      title: Text(
+                        t.label,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        meta.subtitle,
+                        style:
+                            TextStyle(fontSize: 12, color: pColors.textMuted),
+                      ),
+                      trailing: sel
+                          ? Icon(Icons.check_circle_rounded,
+                              color: Theme.of(ctx).colorScheme.primary)
+                          : null,
+                      onTap: () => Navigator.pop(ctx, t),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+
+    if (picked != null && mounted) {
+      setState(() {
+        _type = picked;
+        if (picked == ActivityType.deposit ||
+            picked == ActivityType.withdrawal) {
+          _asset = null;
+        }
+        _editOrder.clear();
+      });
+    }
+  }
+
+  Widget _sectionLabel(String text, PistachioColors pColors) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.2,
+          color: pColors.textMuted,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final accounts = ref.watch(accountsStreamProvider).valueOrNull ?? [];
     final allActs = ref.watch(activitiesStreamProvider).valueOrNull ?? [];
     final pColors = PistachioColors.of(context);
+    final cs = Theme.of(context).colorScheme;
     final inset = MediaQuery.of(context).viewInsets.bottom;
 
     if (accounts.isEmpty) {
@@ -494,7 +716,7 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
           iconName: 'investment.png',
           title: 'Create an Account First',
           subtitle:
-              'Add a brokerage, Roth IRA, Kraken exchange, or physical vault account before recording activities.',
+              'Add a brokerage, Roth IRA, Kraken exchange, or physical vault account before recording transactions.',
           buttonLabel: 'Add Account',
           onButtonTap: () async {
             final created = await showAccountEditorSheet(context);
@@ -514,7 +736,8 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
     _accountId ??= currentAccount.id;
 
     final holding = _currentHolding();
-    final candidate = _buildCandidateActivity(widget.existingActivity?.id ?? 'preview');
+    final candidate =
+        _buildCandidateActivity(widget.existingActivity?.id ?? 'preview');
     final cashValidation = AccountingEngine.validateActivityCashImpact(
       existingActivities: allActs,
       candidate: candidate,
@@ -530,13 +753,15 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
         ? DecimalUtils.quantizeCash(fineOz * liveSpot, _currency)
         : null;
 
+    final activeMeta = _typeMeta(_type, context);
+
     return DraggableScrollableSheet(
-      initialChildSize: 0.9,
+      initialChildSize: 0.92,
       maxChildSize: 0.96,
-      minChildSize: 0.5,
+      minChildSize: 0.55,
       expand: false,
       builder: (_, scrollCtrl) => Padding(
-        padding: EdgeInsets.fromLTRB(20, 10, 20, inset + 16),
+        padding: EdgeInsets.fromLTRB(16, 10, 16, inset + 16),
         child: ListView(
           controller: scrollCtrl,
           children: [
@@ -550,7 +775,7 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Row(
               children: [
                 Text(
@@ -563,11 +788,13 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
                 const Spacer(),
                 if (widget.existingActivity != null)
                   IconButton(
-                    icon: Icon(Icons.delete_outline_rounded, color: pColors.loss),
+                    icon:
+                        Icon(Icons.delete_outline_rounded, color: pColors.loss),
                     onPressed: () async {
                       final db = ref.read(databaseProvider);
                       await (db.delete(db.activities)
-                            ..where((t) => t.id.equals(widget.existingActivity!.id)))
+                            ..where(
+                                (t) => t.id.equals(widget.existingActivity!.id)))
                           .go();
                       ref.invalidate(netWorthSeriesProvider);
                       if (context.mounted) Navigator.pop(context, true);
@@ -581,135 +808,123 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
             ),
             const SizedBox(height: 8),
 
-            // 1. Clean 5-Action Cashew Mode Selector (Buy, Sell, Transfer, Earn, Cash) + optional More
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                ChoiceChip(
-                  label: const Text('Buy'),
-                  selected: _type == ActivityType.buy,
-                  onSelected: (_) => setState(() {
-                    _type = ActivityType.buy;
-                    _editOrder.clear();
-                  }),
-                ),
-                ChoiceChip(
-                  label: const Text('Sell'),
-                  selected: _type == ActivityType.sell,
-                  onSelected: (_) => setState(() {
-                    _type = ActivityType.sell;
-                    _editOrder.clear();
-                  }),
-                ),
-                ChoiceChip(
-                  label: const Text('Transfer'),
-                  selected: _type == ActivityType.transferInternal,
-                  onSelected: (_) => setState(() {
-                    _type = ActivityType.transferInternal;
-                    _editOrder.clear();
-                  }),
-                ),
-                ChoiceChip(
-                  label: const Text('Earn'),
-                  selected: _type == ActivityType.dividend ||
-                      _type == ActivityType.interest,
-                  onSelected: (_) => setState(() {
-                    _type = ActivityType.dividend;
-                    _editOrder.clear();
-                  }),
-                ),
-                ChoiceChip(
-                  label: const Text('Cash'),
-                  selected: _type == ActivityType.deposit ||
-                      _type == ActivityType.withdrawal,
-                  onSelected: (_) => setState(() {
-                    _type = ActivityType.deposit;
-                    _asset = null;
-                    _editOrder.clear();
-                  }),
-                ),
-                ActionChip(
-                  label: Text(_showMoreTypes ? 'Less ▴' : 'More ▾'),
-                  onPressed: () =>
-                      setState(() => _showMoreTypes = !_showMoreTypes),
-                ),
-              ],
+            // ─── Card 1: Transaction Type ───────────────────────────────────
+            CashewCard(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _sectionLabel('Transaction Type', pColors),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: _showAllTypesSheet,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: activeMeta.color.withValues(alpha: 0.11),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: activeMeta.color.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: activeMeta.color.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(activeMeta.icon,
+                                color: activeMeta.color, size: 19),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _type.label,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 15,
+                                  ),
+                                ),
+                                Text(
+                                  activeMeta.subtitle,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: pColors.textMuted,
+                                  ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Icon(Icons.unfold_more_rounded,
+                              color: activeMeta.color, size: 20),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final quick in const [
+                        (ActivityType.buy, 'Buy'),
+                        (ActivityType.sell, 'Sell'),
+                        (ActivityType.deposit, 'Deposit'),
+                        (ActivityType.dividend, 'Dividend'),
+                        (ActivityType.transferInternal, 'Transfer'),
+                      ])
+                        ChoiceChip(
+                          label: Text(quick.$2),
+                          showCheckmark: false,
+                          selected: _type == quick.$1,
+                          onSelected: (_) => setState(() {
+                            _type = quick.$1;
+                            if (quick.$1 == ActivityType.deposit) _asset = null;
+                            _editOrder.clear();
+                          }),
+                        ),
+                      ActionChip(
+                        avatar: const Icon(Icons.grid_view_rounded, size: 16),
+                        label: const Text('All Types'),
+                        onPressed: _showAllTypesSheet,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-            if (_type == ActivityType.dividend ||
-                _type == ActivityType.interest) ...[
-              const SizedBox(height: 8),
-              SegmentedButton<ActivityType>(
-                showSelectedIcon: false,
-                style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                segments: const [
-                  ButtonSegment(
-                      value: ActivityType.dividend, label: Text('Dividend')),
-                  ButtonSegment(
-                      value: ActivityType.interest,
-                      label: Text('Interest / Staking')),
-                ],
-                selected: {_type},
-                onSelectionChanged: (s) => setState(() => _type = s.first),
-              ),
-            ],
-            if (_type == ActivityType.deposit ||
-                _type == ActivityType.withdrawal) ...[
-              const SizedBox(height: 8),
-              SegmentedButton<ActivityType>(
-                showSelectedIcon: false,
-                style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                segments: const [
-                  ButtonSegment(
-                      value: ActivityType.deposit, label: Text('Deposit In')),
-                  ButtonSegment(
-                      value: ActivityType.withdrawal,
-                      label: Text('Withdraw Out')),
-                ],
-                selected: {_type},
-                onSelectionChanged: (s) => setState(() => _type = s.first),
-              ),
-            ],
-            if (_showMoreTypes) ...[
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: const [
-                  ActivityType.transferExternalIn,
-                  ActivityType.transferExternalOut,
-                  ActivityType.fundConversion,
-                  ActivityType.split,
-                  ActivityType.fee,
-                  ActivityType.tax,
-                  ActivityType.credit,
-                ].map((t) {
-                  return ChoiceChip(
-                    label: Text(t.label, style: const TextStyle(fontSize: 12)),
-                    selected: _type == t,
-                    onSelected: (_) => setState(() {
-                      _type = t;
-                      _editOrder.clear();
-                    }),
-                  );
-                }).toList(),
-              ),
-            ],
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
 
-            // 2. Account + Date row
-            Row(
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: DropdownButtonFormField<String>(
+            // ─── Card 2: Account & Date ─────────────────────────────────────
+            CashewCard(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _sectionLabel('Account & Date', pColors),
+                  DropdownButtonFormField<String>(
                     initialValue: _accountId,
                     isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Account'),
+                    decoration: InputDecoration(
+                      labelText: _type == ActivityType.transferInternal
+                          ? 'From Account'
+                          : 'Account',
+                    ),
                     items: accounts
                         .map((a) => DropdownMenuItem(
                               value: a.id,
-                              child: Text(a.name, overflow: TextOverflow.ellipsis),
+                              child:
+                                  Text(a.name, overflow: TextOverflow.ellipsis),
                             ))
                         .toList(),
                     onChanged: (v) {
@@ -725,11 +940,27 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
                       }
                     },
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 2,
-                  child: InkWell(
+                  if (_type == ActivityType.transferInternal) ...[
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      initialValue: _counterpartyAccountId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                          labelText: 'Destination Account'),
+                      items: accounts
+                          .where((a) => a.id != _accountId)
+                          .map((a) => DropdownMenuItem(
+                                value: a.id,
+                                child: Text(a.name,
+                                    overflow: TextOverflow.ellipsis),
+                              ))
+                          .toList(),
+                      onChanged: (v) =>
+                          setState(() => _counterpartyAccountId = v),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  InkWell(
                     borderRadius: BorderRadius.circular(16),
                     onTap: () async {
                       final picked = await showDatePicker(
@@ -751,485 +982,550 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
                       }
                     },
                     child: InputDecorator(
-                      decoration: const InputDecoration(labelText: 'Date'),
-                      child: Text(DateFormat('MMM d, yy').format(_timestamp)),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-
-            if (_type == ActivityType.transferInternal) ...[
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: _counterpartyAccountId,
-                decoration:
-                    const InputDecoration(labelText: 'Destination Account'),
-                items: accounts
-                    .where((a) => a.id != _accountId)
-                    .map((a) => DropdownMenuItem(value: a.id, child: Text(a.name)))
-                    .toList(),
-                onChanged: (v) => setState(() => _counterpartyAccountId = v),
-              ),
-            ],
-
-            // 3. Asset selector
-            if (_needsAsset || _supportsOptionalAsset) ...[
-              const SizedBox(height: 12),
-              CashewCard(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                onTap: () => _pickAsset(),
-                child: Row(
-                  children: [
-                    CashewIcons.badge(
-                      _asset != null
-                          ? AssetClass.fromDb(_asset!.assetClass).defaultIcon
-                          : 'charts.png',
-                      color: Theme.of(context).colorScheme.primary,
-                      size: 38,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _asset != null
-                                ? '${_asset!.symbol} · ${_asset!.name}'
-                                : (_needsAsset
-                                    ? 'Select Asset (Stock, ETF, Metal, Crypto)'
-                                    : 'Asset (optional — leave empty for Cash)'),
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          if (holding != null)
-                            Text(
-                              'Held: ${DecimalUtils.formatQuantity(holding.quantity)} ${_isMetalAsset ? 'fine oz' : 'units'}',
-                              style: TextStyle(
-                                  fontSize: 12, color: pColors.textMuted),
-                            ),
-                        ],
+                      decoration: const InputDecoration(
+                        labelText: 'Date',
+                        suffixIcon: Icon(Icons.calendar_today_rounded, size: 18),
                       ),
-                    ),
-                    if (_asset != null && !_needsAsset)
-                      IconButton(
-                        icon: const Icon(Icons.clear_rounded, size: 18),
-                        onPressed: () => setState(() => _asset = null),
-                      )
-                    else
-                      const Icon(Icons.search_rounded),
-                  ],
-                ),
-              ),
-            ],
-
-            // 3b. Counterparty Asset / Currency for Fund/FX Conversion
-            if (_type == ActivityType.fundConversion) ...[
-              const SizedBox(height: 10),
-              if (_asset != null)
-                CashewCard(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  onTap: () => _pickAsset(isCounterparty: true),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.swap_horiz_rounded),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          _counterpartyAsset != null
-                              ? 'Into: ${_counterpartyAsset!.symbol} · ${_counterpartyAsset!.name}'
-                              : 'Select Target Asset (for Swap / Conversion)',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      const Icon(Icons.search_rounded),
-                    ],
-                  ),
-                ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _counterQtyCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(
-                        labelText: _asset != null
-                            ? 'Received Quantity'
-                            : 'Converted Amount',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _counterpartyCurrency,
-                      decoration:
-                          const InputDecoration(labelText: 'Target Currency'),
-                      items: Currencies.popularCodes
-                          .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                          .toList(),
-                      onChanged: (v) {
-                        if (v != null) setState(() => _counterpartyCurrency = v);
-                      },
+                      child:
+                          Text(DateFormat('MMM d, yyyy').format(_timestamp)),
                     ),
                   ),
                 ],
               ),
-            ],
+            ),
+            const SizedBox(height: 12),
 
-            // 4. Precious Metals Weight & Purity Helper
-            if (_isMetalAsset &&
-                (_type == ActivityType.buy ||
-                    _type == ActivityType.transferExternalIn)) ...[
-              const SizedBox(height: 12),
-              CashewCard(
-                color: pColors.gold.withValues(alpha: 0.12),
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(Icons.scale_rounded, size: 18, color: pColors.gold),
-                        const SizedBox(width: 6),
-                        const Text(
-                          'Physical Metal Weight & Purity',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+            // ─── Card 3: Asset & Amounts ────────────────────────────────────
+            CashewCard(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _sectionLabel(
+                    _needsAsset || _supportsOptionalAsset
+                        ? 'Asset & Amount'
+                        : 'Amount & Currency',
+                    pColors,
+                  ),
+                  if (_needsAsset || _supportsOptionalAsset) ...[
+                    InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => _pickAsset(),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 11),
+                        decoration: BoxDecoration(
+                          color: pColors.softSurface,
+                          borderRadius: BorderRadius.circular(14),
                         ),
-                      ],
+                        child: Row(
+                          children: [
+                            CashewIcons.badge(
+                              _asset != null
+                                  ? AssetClass.fromDb(_asset!.assetClass)
+                                      .defaultIcon
+                                  : 'charts.png',
+                              color: cs.primary,
+                              size: 36,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _asset != null
+                                        ? '${_asset!.symbol} · ${_asset!.name}'
+                                        : (_needsAsset
+                                            ? 'Select Asset (Stock, ETF, Metal, Crypto)'
+                                            : 'Asset (optional — leave empty for Cash)'),
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w700),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  if (holding != null)
+                                    Text(
+                                      'Held: ${DecimalUtils.formatQuantity(holding.quantity)} ${_isMetalAsset ? 'fine oz' : 'units'}',
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          color: pColors.textMuted),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            if (_asset != null && !_needsAsset)
+                              IconButton(
+                                icon:
+                                    const Icon(Icons.clear_rounded, size: 18),
+                                onPressed: () => setState(() => _asset = null),
+                              )
+                            else
+                              const Icon(Icons.search_rounded),
+                          ],
+                        ),
+                      ),
                     ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          flex: 2,
-                          child: TextField(
-                            controller: _metalWeightCtrl,
-                            keyboardType: const TextInputType.numberWithOptions(
-                                decimal: true),
-                            decoration:
-                                const InputDecoration(labelText: 'Gross Weight'),
-                            onChanged: (_) => _recalcMetalFineOz(),
+                    const SizedBox(height: 12),
+                  ],
+
+                  // Counterparty Asset / Currency for Fund/FX Conversion
+                  if (_type == ActivityType.fundConversion) ...[
+                    if (_asset != null) ...[
+                      InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () => _pickAsset(isCounterparty: true),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 11),
+                          decoration: BoxDecoration(
+                            color: pColors.softSurface,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.swap_horiz_rounded),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  _counterpartyAsset != null
+                                      ? 'Into: ${_counterpartyAsset!.symbol} · ${_counterpartyAsset!.name}'
+                                      : 'Select Target Asset (for Swap)',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const Icon(Icons.search_rounded),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 8),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    Row(
+                      children: [
                         Expanded(
-                          flex: 2,
-                          child: DropdownButtonFormField<MetalWeightUnit>(
-                            initialValue: _metalUnit,
-                            decoration: const InputDecoration(labelText: 'Unit'),
-                            items: MetalWeightUnit.values
-                                .map((u) => DropdownMenuItem(
-                                    value: u, child: Text(u.shortLabel)))
+                          child: TextField(
+                            controller: _counterQtyCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            decoration: InputDecoration(
+                              labelText: _asset != null
+                                  ? 'Received Qty'
+                                  : 'Converted Amount',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            initialValue: _counterpartyCurrency,
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                                labelText: 'Target Currency'),
+                            items: Currencies.popularCodes
+                                .map((c) =>
+                                    DropdownMenuItem(value: c, child: Text(c)))
                                 .toList(),
                             onChanged: (v) {
                               if (v != null) {
-                                _metalUnit = v;
-                                _recalcMetalFineOz();
+                                setState(() => _counterpartyCurrency = v);
                               }
                             },
                           ),
                         ),
-                        const SizedBox(width: 8),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
+                  // Precious Metals Weight & Purity Helper
+                  if (_isMetalAsset &&
+                      (_type == ActivityType.buy ||
+                          _type == ActivityType.transferExternalIn)) ...[
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: pColors.gold.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(Icons.scale_rounded,
+                                  size: 18, color: pColors.gold),
+                              const SizedBox(width: 6),
+                              const Text(
+                                'Physical Metal Weight & Purity',
+                                style: TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                flex: 2,
+                                child: TextField(
+                                  controller: _metalWeightCtrl,
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                          decimal: true),
+                                  decoration: const InputDecoration(
+                                      labelText: 'Gross Wt'),
+                                  onChanged: (_) => _recalcMetalFineOz(),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                flex: 2,
+                                child: DropdownButtonFormField<MetalWeightUnit>(
+                                  initialValue: _metalUnit,
+                                  isExpanded: true,
+                                  decoration:
+                                      const InputDecoration(labelText: 'Unit'),
+                                  items: MetalWeightUnit.values
+                                      .map((u) => DropdownMenuItem(
+                                          value: u, child: Text(u.shortLabel)))
+                                      .toList(),
+                                  onChanged: (v) {
+                                    if (v != null) {
+                                      _metalUnit = v;
+                                      _recalcMetalFineOz();
+                                    }
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                flex: 2,
+                                child: TextField(
+                                  controller: _metalPurityCtrl,
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                          decimal: true),
+                                  decoration: const InputDecoration(
+                                      labelText: 'Purity'),
+                                  onChanged: (_) => _recalcMetalFineOz(),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            height: 32,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: PreciousMetals.presets.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(width: 6),
+                              itemBuilder: (_, idx) {
+                                final preset = PreciousMetals.presets[idx];
+                                return ActionChip(
+                                  label: Text(preset.label,
+                                      style: const TextStyle(fontSize: 11)),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () {
+                                    _metalPurityCtrl.text = preset.fineness;
+                                    _recalcMetalFineOz();
+                                  },
+                                );
+                              },
+                            ),
+                          ),
+                          if (meltNow != null) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              'Fine Weight: ${DecimalUtils.formatQuantity(fineOz, maxDecimals: 6)} oz t · Live Melt: ${DecimalUtils.formatCurrency(meltNow, _currency)}',
+                              style: const TextStyle(
+                                  fontSize: 12, fontWeight: FontWeight.w700),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
+                  // Dividend DRIP toggle
+                  if (_type == ActivityType.dividend) ...[
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('DRIP (Reinvested into Shares)'),
+                      subtitle: const Text(
+                          'Creates a fractional share lot with zero net cash change'),
+                      value: _isDrip,
+                      onChanged: (v) => setState(() => _isDrip = v),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+
+                  // Tri-Field Auto-Solver OR Split Ratio OR Cash-only input
+                  if (_type == ActivityType.split)
+                    TextField(
+                      controller: _qtyCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText:
+                            'Split Ratio (e.g. 6 for 6-for-1, 0.1 for 1-for-10)',
+                      ),
+                    )
+                  else ...[
+                    if (_usesTriSolver ||
+                        (_asset != null &&
+                            (_type == ActivityType.transferInternal ||
+                                _type == ActivityType.interest ||
+                                _type == ActivityType.fundConversion))) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _qtyCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                      decimal: true),
+                              decoration: InputDecoration(
+                                labelText: _isMetalAsset
+                                    ? 'Fine Troy Oz'
+                                    : 'Quantity',
+                                suffixIcon: (holding != null &&
+                                        (_type == ActivityType.sell ||
+                                            _type ==
+                                                ActivityType.transferInternal ||
+                                            _type ==
+                                                ActivityType
+                                                    .transferExternalOut ||
+                                            _type ==
+                                                ActivityType.fundConversion))
+                                    ? TextButton(
+                                        onPressed: () {
+                                          _qtyCtrl.text =
+                                              DecimalUtils.toDbString(
+                                                  holding.quantity);
+                                          _onTriFieldChanged(
+                                              _FieldEdited.quantity);
+                                        },
+                                        child: const Text('MAX',
+                                            style: TextStyle(
+                                                fontWeight: FontWeight.w700)),
+                                      )
+                                    : null,
+                              ),
+                              onChanged: (_) =>
+                                  _onTriFieldChanged(_FieldEdited.quantity),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: _priceCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                      decimal: true),
+                              decoration: InputDecoration(
+                                labelText: 'Unit Price ($_currency)',
+                                suffixIcon: _asset != null
+                                    ? IconButton(
+                                        tooltip: 'Fetch price for selected date',
+                                        onPressed: _fetchingPrice
+                                            ? null
+                                            : _fetchHistoricalPrice,
+                                        icon: _fetchingPrice
+                                            ? const SizedBox(
+                                                width: 16,
+                                                height: 16,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                        strokeWidth: 2),
+                                              )
+                                            : const Icon(
+                                                Icons.cloud_download_rounded,
+                                                size: 20),
+                                      )
+                                    : null,
+                              ),
+                              onChanged: (_) =>
+                                  _onTriFieldChanged(_FieldEdited.unitPrice),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Expanded(
-                          flex: 2,
+                          flex: 3,
                           child: TextField(
-                            controller: _metalPurityCtrl,
+                            controller: _cashCtrl,
                             keyboardType: const TextInputType.numberWithOptions(
                                 decimal: true),
+                            decoration: InputDecoration(
+                              labelText: _usesTriSolver
+                                  ? 'Total Cash ($_currency)'
+                                  : 'Amount ($_currency)',
+                              helperText: _usesTriSolver
+                                  ? 'Exact settlement amount'
+                                  : null,
+                            ),
+                            onChanged: (_) =>
+                                _onTriFieldChanged(_FieldEdited.cashAmount),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 2,
+                          child: DropdownButtonFormField<String>(
+                            initialValue: _currency,
+                            isExpanded: true,
                             decoration:
-                                const InputDecoration(labelText: 'Purity'),
-                            onChanged: (_) => _recalcMetalFineOz(),
+                                const InputDecoration(labelText: 'Currency'),
+                            items: Currencies.popularCodes
+                                .map((c) =>
+                                    DropdownMenuItem(value: c, child: Text(c)))
+                                .toList(),
+                            onChanged: (v) {
+                              if (v != null) {
+                                setState(() {
+                                  _currency = v;
+                                  _syncFxForCurrency(v);
+                                });
+                              }
+                            },
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      height: 32,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: PreciousMetals.presets.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 6),
-                        itemBuilder: (_, idx) {
-                          final preset = PreciousMetals.presets[idx];
-                          return ActionChip(
-                            label: Text(preset.label,
-                                style: const TextStyle(fontSize: 11)),
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () {
-                              _metalPurityCtrl.text = preset.fineness;
-                              _recalcMetalFineOz();
-                            },
-                          );
-                        },
-                      ),
-                    ),
-                    if (meltNow != null) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        'Fine Weight: ${DecimalUtils.formatQuantity(fineOz, maxDecimals: 6)} oz t · Live Spot Melt: ${DecimalUtils.formatCurrency(meltNow, _currency)}',
-                        style: const TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w700),
-                      ),
-                    ],
                   ],
-                ),
-              ),
-            ],
 
-            // 5. Dividend DRIP toggle
-            if (_type == ActivityType.dividend) ...[
-              const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('DRIP (Reinvested into Shares)'),
-                subtitle: const Text(
-                    'Creates a fractional share lot with zero net cash change'),
-                value: _isDrip,
-                onChanged: (v) => setState(() => _isDrip = v),
-              ),
-            ],
-
-            // 6. Tri-Field Auto-Solver OR Split Ratio OR Cash-only input
-            const SizedBox(height: 12),
-            if (_type == ActivityType.split)
-              TextField(
-                controller: _qtyCtrl,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'Split Ratio (e.g. 4 for 4-for-1, 0.1 for 1-for-10)',
-                ),
-              )
-            else ...[
-              if (_usesTriSolver ||
-                  (_asset != null &&
-                      (_type == ActivityType.transferInternal ||
-                          _type == ActivityType.interest ||
-                          _type == ActivityType.fundConversion))) ...[
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _qtyCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true),
-                        decoration: InputDecoration(
-                          labelText: _isMetalAsset
-                              ? 'Fine Troy Oz'
-                              : 'Quantity (Fractional OK)',
-                          suffixIcon: (holding != null &&
-                                  (_type == ActivityType.sell ||
-                                      _type == ActivityType.transferInternal ||
-                                      _type == ActivityType.transferExternalOut ||
-                                      _type == ActivityType.fundConversion))
-                              ? TextButton(
-                                  onPressed: () {
-                                    _qtyCtrl.text =
-                                        DecimalUtils.toDbString(holding.quantity);
-                                    _onTriFieldChanged(_FieldEdited.quantity);
-                                  },
-                                  child: const Text('MAX',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.w700)),
-                                )
-                              : null,
-                        ),
-                        onChanged: (_) =>
-                            _onTriFieldChanged(_FieldEdited.quantity),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: _priceCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true),
-                        decoration: InputDecoration(
-                          labelText: 'Unit Price ($_currency)',
-                          suffixIcon: _asset != null
-                              ? IconButton(
-                                  tooltip: 'Fetch price for selected date',
-                                  onPressed:
-                                      _fetchingPrice ? null : _fetchHistoricalPrice,
-                                  icon: _fetchingPrice
-                                      ? const SizedBox(
-                                          width: 16,
-                                          height: 16,
-                                          child: CircularProgressIndicator(
-                                              strokeWidth: 2),
-                                        )
-                                      : const Icon(Icons.cloud_download_rounded,
-                                          size: 20),
-                                )
-                              : null,
-                        ),
-                        onChanged: (_) =>
-                            _onTriFieldChanged(_FieldEdited.unitPrice),
-                      ),
+                  // Specific Lot Picker (when account uses Specific Lot & selling)
+                  if (_type == ActivityType.sell &&
+                      CostBasisMethod.fromDb(currentAccount.costBasisMethod) ==
+                          CostBasisMethod.specificLot &&
+                      holding != null &&
+                      holding.openLots.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    _sectionLabel('Select Specific Tax Lots', pColors),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: holding.openLots.map((lot) {
+                        final sel = _selectedLotIds.contains(lot.lotId);
+                        return FilterChip(
+                          selected: sel,
+                          label: Text(
+                            '${DateFormat('MMM d, yy').format(lot.acquiredAt)} · '
+                            '${DecimalUtils.formatQuantity(lot.remainingQuantity)} @ '
+                            '${DecimalUtils.formatCurrency(DecimalUtils.rationalToDecimal(lot.unitCostNative, scale: 4), lot.currency)}',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          onSelected: (v) => setState(() {
+                            if (v) {
+                              _selectedLotIds.add(lot.lotId);
+                            } else {
+                              _selectedLotIds.remove(lot.lotId);
+                            }
+                          }),
+                        );
+                      }).toList(),
                     ),
                   ],
-                ),
-                const SizedBox(height: 10),
-              ],
-              Row(
-                children: [
-                  Expanded(
-                    flex: 3,
-                    child: TextField(
-                      controller: _cashCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(
-                        labelText: _usesTriSolver
-                            ? 'Total Settlement Cash ($_currency)'
-                            : 'Amount ($_currency)',
-                        helperText: _usesTriSolver
-                            ? 'Exact cash leg — prevents fractional dust'
-                            : null,
-                      ),
-                      onChanged: (_) =>
-                          _onTriFieldChanged(_FieldEdited.cashAmount),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 2,
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _currency,
-                      decoration: const InputDecoration(labelText: 'Currency'),
-                      items: Currencies.popularCodes
-                          .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                          .toList(),
-                      onChanged: (v) {
-                        if (v != null) {
-                          setState(() {
-                            _currency = v;
-                            _syncFxForCurrency(v);
-                          });
-                        }
-                      },
-                    ),
-                  ),
                 ],
               ),
-            ],
+            ),
+            const SizedBox(height: 12),
 
-            // 7. Specific Lot Picker (when account uses Specific Lot & selling)
-            if (_type == ActivityType.sell &&
-                CostBasisMethod.fromDb(currentAccount.costBasisMethod) ==
-                    CostBasisMethod.specificLot &&
-                holding != null &&
-                holding.openLots.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              const Text('Select Specific Tax Lots',
-                  style: TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: holding.openLots.map((lot) {
-                  final sel = _selectedLotIds.contains(lot.lotId);
-                  return FilterChip(
-                    selected: sel,
-                    label: Text(
-                      '${DateFormat('MMM d, yy').format(lot.acquiredAt)} · '
-                      '${DecimalUtils.formatQuantity(lot.remainingQuantity)} @ '
-                      '${DecimalUtils.formatCurrency(DecimalUtils.rationalToDecimal(lot.unitCostNative, scale: 4), lot.currency)}',
-                      style: const TextStyle(fontSize: 11.5),
-                    ),
-                    onSelected: (v) => setState(() {
-                      if (v) {
-                        _selectedLotIds.add(lot.lotId);
-                      } else {
-                        _selectedLotIds.remove(lot.lotId);
-                      }
-                    }),
-                  );
-                }).toList(),
-              ),
-            ],
-
-            // 8. Collapsible Optional Details (Fee, Tax, FX, Categories, Notes)
-            const SizedBox(height: 10),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              initiallyExpanded: _showDetails ||
-                  _currency != ref.read(appSettingsProvider).baseCurrency ||
-                  _feeCtrl.text != '0' ||
-                  _taxCtrl.text != '0' ||
-                  _notesCtrl.text.isNotEmpty,
-              onExpansionChanged: (v) => _showDetails = v,
-              title: Text(
-                'Optional Details (Fee, Tax, FX, Tags, Notes)',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: pColors.textMuted,
-                ),
-              ),
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _feeCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true),
-                        decoration: const InputDecoration(labelText: 'Fee'),
-                        onChanged: (_) => setState(() {}),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _taxCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true),
-                        decoration: const InputDecoration(labelText: 'Tax'),
-                        onChanged: (_) => setState(() {}),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _fxCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true),
-                        decoration: InputDecoration(
-                          labelText:
-                              'FX → ${ref.read(appSettingsProvider).baseCurrency}',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: AppliedTagsSection(
+            // ─── Card 4: Tags & Notes ───────────────────────────────────────
+            CashewCard(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _sectionLabel('Tags & Notes', pColors),
+                  AppliedTagsSection(
                     selectedIds: _selectedCategoryIds,
                     onChanged: (next) =>
                         setState(() => _selectedCategoryIds = next),
                   ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _notesCtrl,
+                    decoration:
+                        const InputDecoration(labelText: 'Notes (optional)'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // ─── Card 5: Fees, Tax & FX (Cleanly Collapsible) ───────────────
+            CashewCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+              child: ExpansionTile(
+                shape: const Border(),
+                collapsedShape: const Border(),
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.fromLTRB(0, 12, 0, 10),
+                initiallyExpanded: _showDetails ||
+                    _currency != ref.read(appSettingsProvider).baseCurrency ||
+                    (_feeCtrl.text.isNotEmpty && _feeCtrl.text != '0') ||
+                    (_taxCtrl.text.isNotEmpty && _taxCtrl.text != '0'),
+                onExpansionChanged: (v) => _showDetails = v,
+                title: Text(
+                  'Fees, Tax & FX Rate',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: pColors.textMuted,
+                  ),
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _notesCtrl,
-                  decoration: const InputDecoration(labelText: 'Notes (optional)'),
-                ),
-                const SizedBox(height: 6),
-              ],
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _feeCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: const InputDecoration(labelText: 'Fee'),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _taxCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: const InputDecoration(labelText: 'Tax'),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _fxCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: InputDecoration(
+                            labelText:
+                                'FX → ${ref.read(appSettingsProvider).baseCurrency}',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
 
-            // 9. Double-Entry Live Cash Guard Banner
-            const SizedBox(height: 10),
+            // ─── Cash Guard Banner ──────────────────────────────────────────
+            const SizedBox(height: 12),
             CashewCard(
               color: cashValidation.isValid
                   ? pColors.gain.withValues(alpha: 0.12)
@@ -1275,7 +1571,7 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
             ),
             const SizedBox(height: 14),
 
-            // 11. Save buttons
+            // ─── Save Button ────────────────────────────────────────────────
             if (!cashValidation.isValid)
               SizedBox(
                 width: double.infinity,
@@ -1294,7 +1590,7 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
                   onPressed: () => _save(),
                   child: Text(widget.existingActivity == null
                       ? 'Save ${_type.label}'
-                      : 'Update Activity'),
+                      : 'Update Transaction'),
                 ),
               ),
           ],

@@ -54,99 +54,198 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
   }
 
   Future<void> _showFiltersSheet(List<Account> accounts) async {
+    final pColors = PistachioColors.of(context);
+    const typeGroups = <(String, List<ActivityType>)>[
+      (
+        'Trading',
+        [ActivityType.buy, ActivityType.sell, ActivityType.fundConversion],
+      ),
+      (
+        'Cash & Transfers',
+        [
+          ActivityType.deposit,
+          ActivityType.withdrawal,
+          ActivityType.transferInternal,
+          ActivityType.transferExternalIn,
+          ActivityType.transferExternalOut,
+        ],
+      ),
+      (
+        'Income & Costs',
+        [
+          ActivityType.dividend,
+          ActivityType.interest,
+          ActivityType.credit,
+          ActivityType.split,
+          ActivityType.fee,
+          ActivityType.tax,
+        ],
+      ),
+    ];
+
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       useSafeArea: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Text(
-                      'Filter Transactions',
-                      style:
-                          TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
-                    ),
-                    const Spacer(),
-                    TextButton(
-                      onPressed: () {
-                        setState(() {
-                          _filterAccountId = null;
-                          _filterType = null;
-                        });
-                        setModalState(() {});
-                      },
-                      child: const Text('Clear All'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                const Text('Account',
-                    style: TextStyle(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    ChoiceChip(
-                      label: const Text('All Accounts'),
-                      selected: _filterAccountId == null,
-                      onSelected: (_) {
-                        setState(() => _filterAccountId = null);
-                        setModalState(() {});
-                      },
-                    ),
-                    ...accounts.map((a) => ChoiceChip(
-                          label: Text(a.name),
-                          selected: _filterAccountId == a.id,
-                          onSelected: (_) {
-                            setState(() => _filterAccountId = a.id);
-                            setModalState(() {});
-                          },
-                        )),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                const Text('Transaction Type',
-                    style: TextStyle(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    ChoiceChip(
-                      label: const Text('All Types'),
-                      selected: _filterType == null,
-                      onSelected: (_) {
-                        setState(() => _filterType = null);
-                        setModalState(() {});
-                      },
-                    ),
-                    ...ActivityType.values.map((t) => ChoiceChip(
-                          label: Text(t.label),
-                          selected: _filterType == t,
-                          onSelected: (_) {
-                            setState(() => _filterType = t);
-                            setModalState(() {});
-                          },
-                        )),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    onPressed: () => Navigator.pop(ctx),
-                    child: const Text('Done'),
+        builder: (ctx, setModalState) => DraggableScrollableSheet(
+          initialChildSize: 0.72,
+          maxChildSize: 0.9,
+          minChildSize: 0.45,
+          expand: false,
+          builder: (_, ctrl) => ListView(
+            controller: ctrl,
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Theme.of(ctx).dividerColor,
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  const Text(
+                    'Filter Transactions',
+                    style:
+                        TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        _filterAccountId = null;
+                        _filterType = null;
+                      });
+                      setModalState(() {});
+                    },
+                    child: const Text('Clear All'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+
+              // Account Filter Card
+              CashewCard(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Account',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: pColors.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String?>(
+                      initialValue: _filterAccountId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        contentPadding:
+                            EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      ),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('All Accounts'),
+                        ),
+                        ...accounts.map((a) => DropdownMenuItem<String?>(
+                              value: a.id,
+                              child: Text(a.name,
+                                  overflow: TextOverflow.ellipsis),
+                            )),
+                      ],
+                      onChanged: (v) {
+                        setState(() => _filterAccountId = v);
+                        setModalState(() {});
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // Grouped Transaction Type Filter Card
+              CashewCard(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          'Transaction Type',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: pColors.textMuted,
+                          ),
+                        ),
+                        const Spacer(),
+                        if (_filterType != null)
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                            ),
+                            onPressed: () {
+                              setState(() => _filterType = null);
+                              setModalState(() {});
+                            },
+                            child: const Text('Show All'),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    for (final g in typeGroups) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8, bottom: 6),
+                        child: Text(
+                          g.$1,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: g.$2
+                            .map((t) => ChoiceChip(
+                                  label: Text(t.label,
+                                      style: const TextStyle(fontSize: 12.5)),
+                                  showCheckmark: false,
+                                  selected: _filterType == t,
+                                  onSelected: (v) {
+                                    setState(() =>
+                                        _filterType = v ? t : null);
+                                    setModalState(() {});
+                                  },
+                                ))
+                            .toList(),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Apply Filters'),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -489,22 +588,26 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
           if (hasActiveFilters)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Row(
-                children: [
-                  if (_filterAccountId != null)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: InputChip(
-                        label: Text(accountMap[_filterAccountId]?.name ?? 'Account'),
-                        onDeleted: () => setState(() => _filterAccountId = null),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    if (_filterAccountId != null)
+                      InputChip(
+                        label: Text(
+                            accountMap[_filterAccountId]?.name ?? 'Account'),
+                        onDeleted: () =>
+                            setState(() => _filterAccountId = null),
                       ),
-                    ),
-                  if (_filterType != null)
-                    InputChip(
-                      label: Text(_filterType!.label),
-                      onDeleted: () => setState(() => _filterType = null),
-                    ),
-                ],
+                    if (_filterType != null)
+                      InputChip(
+                        label: Text(_filterType!.label),
+                        onDeleted: () => setState(() => _filterType = null),
+                      ),
+                  ],
+                ),
               ),
             ),
           const SizedBox(height: 6),

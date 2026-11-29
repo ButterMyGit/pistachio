@@ -228,8 +228,6 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
   Widget build(BuildContext context) {
     final settings = ref.watch(appSettingsProvider);
     final accounts = ref.watch(accountsStreamProvider).valueOrNull ?? [];
-    final categories = ref.watch(categoriesStreamProvider).valueOrNull ?? [];
-    final pending = ref.watch(pendingActionsStreamProvider).valueOrNull ?? [];
     final pColors = PistachioColors.of(context);
 
     return Scaffold(
@@ -346,16 +344,22 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SegmentedButton<ThemeMode>(
-                  segments: const [
-                    ButtonSegment(value: ThemeMode.system, label: Text('System')),
-                    ButtonSegment(value: ThemeMode.light, label: Text('Light')),
-                    ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
-                  ],
-                  selected: {settings.themeMode},
-                  onSelectionChanged: (s) => ref
-                      .read(appSettingsProvider.notifier)
-                      .update(settings.copyWith(themeMode: s.first)),
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<ThemeMode>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(
+                          value: ThemeMode.system, label: Text('System')),
+                      ButtonSegment(
+                          value: ThemeMode.light, label: Text('Light')),
+                      ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
+                    ],
+                    selected: {settings.themeMode},
+                    onSelectionChanged: (s) => ref
+                        .read(appSettingsProvider.notifier)
+                        .update(settings.copyWith(themeMode: s.first)),
+                  ),
                 ),
                 const SizedBox(height: 12),
                 Wrap(
@@ -432,62 +436,56 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
           ),
           const SizedBox(height: 14),
 
-          // 5. Advanced Settings (tucked neatly out of the way!)
+          // 5. Advanced Settings (dedicated clean screen — zero crowded expansion tiles!)
           CashewCard(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-            child: ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              title: const Text('Advanced Settings',
-                  style: TextStyle(fontWeight: FontWeight.w700)),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => _AdvancedSettingsScreen(
+                  onExportJson: _exportJson,
+                  onShowApiKeys: _showApiKeysDialog,
+                ),
+              ),
+            ),
+            child: Row(
               children: [
-                DropdownButtonFormField<String>(
-                  initialValue: settings.baseCurrency,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Base Portfolio Currency',
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .primary
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
                   ),
-                  items: Currencies.popularCodes
-                      .map((c) => DropdownMenuItem(
-                            value: c,
-                            child: Text('$c (${Currencies.metaOf(c).name})'),
-                          ))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) {
-                      ref
-                          .read(appSettingsProvider.notifier)
-                          .update(settings.copyWith(baseCurrency: v));
-                      ref.invalidate(netWorthSeriesProvider);
-                    }
-                  },
+                  child: Icon(
+                    Icons.tune_rounded,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
                 ),
-                const SizedBox(height: 8),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.auto_awesome_rounded),
-                  title: const Text('Pending Dividends & Splits'),
-                  trailing: Text('${pending.length}'),
-                  onTap: () => showPendingActionsSheet(context),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Advanced Settings',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 15.5),
+                      ),
+                      Text(
+                        'Base currency (${settings.baseCurrency}), tags, pending dividends & API keys',
+                        style:
+                            TextStyle(fontSize: 12.5, color: pColors.textMuted),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
                 ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.label_outline_rounded),
-                  title: const Text('Manage Categories & Tags'),
-                  trailing: Text('${categories.length}'),
-                  onTap: () => showCategoryEditorSheet(context),
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.code_rounded),
-                  title: const Text('Export Human-Readable JSON'),
-                  onTap: _exportJson,
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.key_rounded),
-                  title: const Text('Optional Market Data API Keys'),
-                  onTap: _showApiKeysDialog,
-                ),
+                const SizedBox(width: 8),
+                const Icon(Icons.chevron_right_rounded),
               ],
             ),
           ),
@@ -502,9 +500,198 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Pistachio v1.2 · Inspired by Cashew (GPL-3.0 assets attributed in NOTICE)',
+                  'Pistachio v1.2.2 · Inspired by Cashew (GPL-3.0 assets attributed in NOTICE)',
                   style: TextStyle(fontSize: 11.5, color: pColors.textMuted),
                   textAlign: TextAlign.center,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AdvancedSettingsScreen extends ConsumerWidget {
+  const _AdvancedSettingsScreen({
+    required this.onExportJson,
+    required this.onShowApiKeys,
+  });
+
+  final VoidCallback onExportJson;
+  final VoidCallback onShowApiKeys;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(appSettingsProvider);
+    final categories = ref.watch(categoriesStreamProvider).valueOrNull ?? [];
+    final pending = ref.watch(pendingActionsStreamProvider).valueOrNull ?? [];
+    final pColors = PistachioColors.of(context);
+    final cs = Theme.of(context).colorScheme;
+
+    Widget countBadge(int count, {bool highlight = false}) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: highlight
+              ? cs.primary.withValues(alpha: 0.16)
+              : pColors.softSurface,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Text(
+          '$count',
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 12.5,
+            color: highlight ? cs.primary : pColors.textMuted,
+          ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Advanced Settings')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+        children: [
+          const CashewSectionHeader(title: 'Portfolio Currency'),
+          CashewCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Base Portfolio Currency',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: pColors.textMuted,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: settings.baseCurrency,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    contentPadding:
+                        EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                  ),
+                  items: Currencies.popularCodes
+                      .map((c) => DropdownMenuItem(
+                            value: c,
+                            child: Text(
+                              '$c — ${Currencies.metaOf(c).name}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) {
+                      ref
+                          .read(appSettingsProvider.notifier)
+                          .update(settings.copyWith(baseCurrency: v));
+                      ref.invalidate(netWorthSeriesProvider);
+                    }
+                  },
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Multi-currency holdings, net worth charts, and analytics convert into this currency using live FX rates.',
+                  style: TextStyle(fontSize: 12, color: pColors.textMuted),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          const CashewSectionHeader(title: 'Portfolio Tools'),
+          CashewCard(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              children: [
+                ListTile(
+                  leading: Icon(Icons.auto_awesome_rounded, color: cs.primary),
+                  title: const Text(
+                    'Pending Dividends & Splits',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    pending.isEmpty
+                        ? 'All payouts up to date'
+                        : 'Review and confirm detected payouts',
+                    style: TextStyle(fontSize: 12, color: pColors.textMuted),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      countBadge(pending.length, highlight: pending.isNotEmpty),
+                      const SizedBox(width: 4),
+                      const Icon(Icons.chevron_right_rounded),
+                    ],
+                  ),
+                  onTap: () => showPendingActionsSheet(context),
+                ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                ListTile(
+                  leading:
+                      Icon(Icons.label_outline_rounded, color: cs.primary),
+                  title: const Text(
+                    'Manage Custom Tags',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    categories.isEmpty
+                        ? 'No custom tags created yet'
+                        : 'Organize accounts and transactions with your own tags',
+                    style: TextStyle(fontSize: 12, color: pColors.textMuted),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      countBadge(categories.length),
+                      const SizedBox(width: 4),
+                      const Icon(Icons.chevron_right_rounded),
+                    ],
+                  ),
+                  onTap: () => showCategoryEditorSheet(context),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          const CashewSectionHeader(title: 'Data & Market Feeds'),
+          CashewCard(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              children: [
+                ListTile(
+                  leading: Icon(Icons.code_rounded, color: cs.primary),
+                  title: const Text(
+                    'Export Human-Readable JSON',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    'Download a portable JSON snapshot of accounts & ledger',
+                    style: TextStyle(fontSize: 12, color: pColors.textMuted),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: onExportJson,
+                ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                ListTile(
+                  leading: Icon(Icons.key_rounded, color: cs.primary),
+                  title: const Text(
+                    'Optional Market Data API Keys',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    'Add fallback keys for Alpha Vantage, Finnhub, or Metalprice',
+                    style: TextStyle(fontSize: 12, color: pColors.textMuted),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: onShowApiKeys,
                 ),
               ],
             ),

@@ -83,11 +83,18 @@ class HomeScreen extends ConsumerWidget {
               floating: true,
               title: Row(
                 children: [
-                  CashewIcons.badge(
-                    'plant.png',
-                    color: cs.primary,
-                    size: 34,
-                    borderRadius: 11,
+                  Container(
+                    width: 34,
+                    height: 34,
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Image.asset(
+                      'assets/images/pistachio_logo.png',
+                      fit: BoxFit.contain,
+                    ),
                   ),
                   const SizedBox(width: 10),
                   const Text('Pistachio'),
