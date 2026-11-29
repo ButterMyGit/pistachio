@@ -491,12 +491,22 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 20),
           Center(
-            child: Text(
-              'Pistachio v1.0 · Inspired by Cashew (GPL-3.0 assets attributed in NOTICE)',
-              style: TextStyle(fontSize: 11.5, color: pColors.textMuted),
-              textAlign: TextAlign.center,
+            child: Column(
+              children: [
+                Image.asset(
+                  'assets/images/pistachio_logo.png',
+                  height: 44,
+                  fit: BoxFit.contain,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Pistachio v1.2 · Inspired by Cashew (GPL-3.0 assets attributed in NOTICE)',
+                  style: TextStyle(fontSize: 11.5, color: pColors.textMuted),
+                  textAlign: TextAlign.center,
+                ),
+              ],
             ),
           ),
         ],
