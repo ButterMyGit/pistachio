@@ -10,11 +10,11 @@ import 'package:pistachio/services/backup_sync_service.dart';
 import 'package:pistachio/state/app_providers.dart';
 import 'package:pistachio/theme/cashew_icons.dart';
 import 'package:pistachio/theme/cashew_theme.dart';
-import 'package:pistachio/ui/screens/account_detail_screen.dart';
 import 'package:pistachio/ui/screens/import_screen.dart';
-import 'package:pistachio/ui/sheets/account_editor_sheet.dart';
 import 'package:pistachio/ui/sheets/category_editor_sheet.dart';
+import 'package:pistachio/ui/sheets/manage_accounts_sheet.dart';
 import 'package:pistachio/ui/sheets/pending_actions_sheet.dart';
+import 'package:pistachio/ui/sheets/pokemon_card_sheet.dart';
 import 'package:pistachio/ui/widgets/cashew_cards.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -170,6 +170,13 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
         TextEditingController(text: await storage.read(key: 'api_finnhub') ?? '');
     final mpCtrl = TextEditingController(
         text: await storage.read(key: 'api_metalprice') ?? '');
+    final jtcgCtrl =
+        TextEditingController(text: await storage.read(key: 'api_justtcg') ?? '');
+    final pptCtrl = TextEditingController(
+        text: await storage.read(key: 'api_pokemonpricetracker') ?? '');
+    final ptcgCtrl = TextEditingController(
+        text: await storage.read(key: 'api_pokemontcg') ?? '');
+    final showPokemon = ref.read(appSettingsProvider).enablePokemonTracking;
 
     if (!mounted) return;
     await showDialog<void>(
@@ -179,16 +186,17 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Free zero-config feeds (Yahoo Finance, Kraken, Frankfurter ECB, Gold-API) are enabled by default. Add optional fallback keys below if desired:',
+                'Free zero-config feeds (Yahoo Finance, Kraken, ECB FX, Gold-API, Pokémon TCG API) work out of the box. Add optional free-tier keys below:',
                 style: TextStyle(fontSize: 12.5),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: avCtrl,
-                decoration:
-                    const InputDecoration(labelText: 'Alpha Vantage Key (optional)'),
+                decoration: const InputDecoration(
+                    labelText: 'Alpha Vantage Key (optional)'),
               ),
               const SizedBox(height: 8),
               TextField(
@@ -199,9 +207,37 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
               const SizedBox(height: 8),
               TextField(
                 controller: mpCtrl,
-                decoration:
-                    const InputDecoration(labelText: 'MetalpriceAPI Key (optional)'),
+                decoration: const InputDecoration(
+                    labelText: 'MetalpriceAPI Key (optional)'),
               ),
+              if (showPokemon) ...[
+                const SizedBox(height: 14),
+                const Text(
+                  'Pokémon Card Pricing APIs (12h SQLite Cache)',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: jtcgCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'JustTCG API Key (raw NM/LP/MP/HP/DMG)',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: pptCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'PokemonPriceTracker Key (PSA/BGS/CGC slabs)',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: ptcgCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Pokémon TCG API Key (optional higher limit)',
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -215,6 +251,14 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
               await storage.write(key: 'api_finnhub', value: fhCtrl.text.trim());
               await storage.write(
                   key: 'api_metalprice', value: mpCtrl.text.trim());
+              if (showPokemon) {
+                await storage.write(
+                    key: 'api_justtcg', value: jtcgCtrl.text.trim());
+                await storage.write(
+                    key: 'api_pokemonpricetracker', value: pptCtrl.text.trim());
+                await storage.write(
+                    key: 'api_pokemontcg', value: ptcgCtrl.text.trim());
+              }
               if (ctx.mounted) Navigator.pop(ctx);
             },
             child: const Text('Save Keys'),
@@ -264,35 +308,90 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
           ),
           const SizedBox(height: 16),
 
-          // 2. Accounts
-          CashewSectionHeader(
-            title: 'Accounts (${accounts.length})',
-            actionLabel: '+ Add',
-            onAction: () => showAccountEditorSheet(context),
-          ),
+          // 2. Compact Manage Accounts Button (keeps More screen clean & concise!)
           CashewCard(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: accounts.isEmpty
-                ? const ListTile(title: Text('No accounts yet'))
-                : Column(
-                    children: accounts.map((a) {
-                      return ListTile(
-                        leading: CashewIcons.badge(a.iconName,
-                            color: Color(a.colorValue), size: 38),
-                        title: Text(a.name,
-                            style: const TextStyle(fontWeight: FontWeight.w700)),
-                        subtitle: Text(a.defaultCurrency),
-                        trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => AccountDetailScreen(accountId: a.id),
-                          ),
-                        ),
-                      );
-                    }).toList(),
+            onTap: () => showManageAccountsSheet(context),
+            child: Row(
+              children: [
+                CashewIcons.badge('wallet.png',
+                    color: Theme.of(context).colorScheme.primary, size: 42),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Manage Accounts',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 15.5),
+                      ),
+                      Text(
+                        '${accounts.length} account${accounts.length == 1 ? '' : 's'} · Reorder, set default, edit or add',
+                        style:
+                            TextStyle(fontSize: 12.5, color: pColors.textMuted),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .primary
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '${accounts.length}',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12.5,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                const Icon(Icons.chevron_right_rounded),
+              ],
+            ),
           ),
+          if (settings.enablePokemonTracking) ...[
+            const SizedBox(height: 12),
+            CashewCard(
+              onTap: () => showAddPokemonCardSheet(context),
+              child: Row(
+                children: [
+                  CashewIcons.badge('gift.png',
+                      color: const Color(0xFFAB47BC), size: 42),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Add Pokémon Card',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w700, fontSize: 15.5),
+                        ),
+                        Text(
+                          'Raw (NM–DMG) & Graded (PSA/CGC/BGS) with 12h cache',
+                          style: TextStyle(
+                              fontSize: 12, color: pColors.textMuted),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right_rounded),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
 
           // 3. Backup & Restore
@@ -500,7 +599,7 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Pistachio v1.2.2 · Inspired by Cashew (GPL-3.0 assets attributed in NOTICE)',
+                  'Pistachio v1.3 · Inspired by Cashew (GPL-3.0 assets attributed in NOTICE)',
                   style: TextStyle(fontSize: 11.5, color: pColors.textMuted),
                   textAlign: TextAlign.center,
                 ),
@@ -694,6 +793,28 @@ class _AdvancedSettingsScreen extends ConsumerWidget {
                   onTap: onShowApiKeys,
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          const CashewSectionHeader(title: 'Optional Add-ons (Off by Default)'),
+          CashewCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            child: SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: Icon(Icons.style_rounded, color: cs.primary),
+              title: const Text(
+                'Pokémon Card Tracking',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: Text(
+                'Track raw (Pokémon TCG / JustTCG) & graded slabs (PokemonPriceTracker) with 12h SQLite price caching',
+                style: TextStyle(fontSize: 12, color: pColors.textMuted),
+              ),
+              value: settings.enablePokemonTracking,
+              onChanged: (v) => ref
+                  .read(appSettingsProvider.notifier)
+                  .update(settings.copyWith(enablePokemonTracking: v)),
             ),
           ),
         ],

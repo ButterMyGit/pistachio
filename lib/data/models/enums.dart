@@ -6,6 +6,7 @@ enum AccountType {
   selfCustodyWallet('self_custody_wallet', 'Self-Custody Wallet', 'padlock.png'),
   physicalVault('physical_vault', 'Physical Vault / Safe', 'safe-box.png'),
   cashHysa('cash_hysa', 'Cash / HYSA', 'bank.png'),
+  collectiblesBinder('collectibles_binder', 'Collectibles / Binder', 'folder.png'),
   custom('custom', 'Custom Account', 'wallet.png');
 
   const AccountType(this.dbValue, this.label, this.defaultIcon);
@@ -23,7 +24,8 @@ enum AssetClass {
   equity('equity', 'Equities & Funds', 'charts.png'),
   preciousMetal('precious_metal', 'Precious Metals', 'diamond.png'),
   digitalAsset('digital_asset', 'Digital Assets', 'crypto.png'),
-  cash('cash', 'Cash', 'cash-bill-dollar.png');
+  cash('cash', 'Cash', 'cash-bill-dollar.png'),
+  collectible('collectible', 'Collectibles', 'gift.png');
 
   const AssetClass(this.dbValue, this.label, this.defaultIcon);
   final String dbValue;
@@ -44,6 +46,7 @@ enum AssetSubType {
   metal('metal', 'Physical Metal'),
   crypto('crypto', 'Cryptocurrency'),
   fiat('fiat', 'Fiat Cash'),
+  pokemonCard('pokemon_card', 'Pokémon Card'),
   other('other', 'Other');
 
   const AssetSubType(this.dbValue, this.label);

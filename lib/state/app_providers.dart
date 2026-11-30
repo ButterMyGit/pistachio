@@ -8,10 +8,26 @@ import 'package:pistachio/core/net_worth_engine.dart';
 import 'package:pistachio/data/db/app_database.dart';
 import 'package:pistachio/services/corporate_actions_service.dart';
 import 'package:pistachio/services/market_data_service.dart';
+import 'package:pistachio/services/pokemon_card_service.dart';
 import 'package:pistachio/theme/cashew_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class AppSettings {
+  static const List<String> defaultHomeOrder = [
+    'net_worth',
+    'pending',
+    'accounts',
+    'asset_classes',
+    'recent_transactions',
+  ];
+
+  static const List<String> defaultAnalyticsOrder = [
+    'net_worth_history',
+    'metrics',
+    'asset_comparison',
+    'portfolio_breakdown',
+  ];
+
   const AppSettings({
     this.baseCurrency = 'USD',
     this.themeMode = ThemeMode.system,
@@ -22,6 +38,11 @@ class AppSettings {
     this.biometricLock = false,
     this.lastRefreshIso,
     this.defaultAccountId,
+    this.homeSectionOrder = defaultHomeOrder,
+    this.hiddenHomeSections = const {},
+    this.analyticsSectionOrder = defaultAnalyticsOrder,
+    this.hiddenAnalyticsSections = const {},
+    this.enablePokemonTracking = false,
   });
 
   final String baseCurrency;
@@ -33,6 +54,11 @@ class AppSettings {
   final bool biometricLock;
   final String? lastRefreshIso;
   final String? defaultAccountId;
+  final List<String> homeSectionOrder;
+  final Set<String> hiddenHomeSections;
+  final List<String> analyticsSectionOrder;
+  final Set<String> hiddenAnalyticsSections;
+  final bool enablePokemonTracking;
 
   Color get accentColor => Color(accentColorValue);
 
@@ -47,6 +73,11 @@ class AppSettings {
     String? lastRefreshIso,
     String? defaultAccountId,
     bool clearDefaultAccount = false,
+    List<String>? homeSectionOrder,
+    Set<String>? hiddenHomeSections,
+    List<String>? analyticsSectionOrder,
+    Set<String>? hiddenAnalyticsSections,
+    bool? enablePokemonTracking,
   }) {
     return AppSettings(
       baseCurrency: baseCurrency ?? this.baseCurrency,
@@ -60,6 +91,14 @@ class AppSettings {
       defaultAccountId: clearDefaultAccount
           ? null
           : (defaultAccountId ?? this.defaultAccountId),
+      homeSectionOrder: homeSectionOrder ?? this.homeSectionOrder,
+      hiddenHomeSections: hiddenHomeSections ?? this.hiddenHomeSections,
+      analyticsSectionOrder:
+          analyticsSectionOrder ?? this.analyticsSectionOrder,
+      hiddenAnalyticsSections:
+          hiddenAnalyticsSections ?? this.hiddenAnalyticsSections,
+      enablePokemonTracking:
+          enablePokemonTracking ?? this.enablePokemonTracking,
     );
   }
 }
@@ -75,14 +114,23 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
     state = AppSettings(
       baseCurrency: prefs.getString('baseCurrency') ?? 'USD',
       themeMode: ThemeMode.values[modeIdx.clamp(0, 2)],
-      accentColorValue:
-          prefs.getInt('accentColorValue') ?? PistachioPalettes.pistachioGreen.toARGB32(),
+      accentColorValue: prefs.getInt('accentColorValue') ??
+          PistachioPalettes.pistachioGreen.toARGB32(),
       materialYou: prefs.getBool('materialYou') ?? true,
       amoledDark: prefs.getBool('amoledDark') ?? false,
       privacyMode: prefs.getBool('privacyMode') ?? false,
       biometricLock: prefs.getBool('biometricLock') ?? false,
       lastRefreshIso: prefs.getString('lastRefreshIso'),
       defaultAccountId: prefs.getString('defaultAccountId'),
+      homeSectionOrder:
+          prefs.getStringList('homeSectionOrder') ?? AppSettings.defaultHomeOrder,
+      hiddenHomeSections:
+          (prefs.getStringList('hiddenHomeSections') ?? const []).toSet(),
+      analyticsSectionOrder: prefs.getStringList('analyticsSectionOrder') ??
+          AppSettings.defaultAnalyticsOrder,
+      hiddenAnalyticsSections:
+          (prefs.getStringList('hiddenAnalyticsSections') ?? const []).toSet(),
+      enablePokemonTracking: prefs.getBool('enablePokemonTracking') ?? false,
     );
   }
 
@@ -96,6 +144,14 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
     await prefs.setBool('amoledDark', next.amoledDark);
     await prefs.setBool('privacyMode', next.privacyMode);
     await prefs.setBool('biometricLock', next.biometricLock);
+    await prefs.setStringList('homeSectionOrder', next.homeSectionOrder);
+    await prefs.setStringList(
+        'hiddenHomeSections', next.hiddenHomeSections.toList());
+    await prefs.setStringList(
+        'analyticsSectionOrder', next.analyticsSectionOrder);
+    await prefs.setStringList(
+        'hiddenAnalyticsSections', next.hiddenAnalyticsSections.toList());
+    await prefs.setBool('enablePokemonTracking', next.enablePokemonTracking);
     if (next.lastRefreshIso != null) {
       await prefs.setString('lastRefreshIso', next.lastRefreshIso!);
     }
@@ -276,6 +332,55 @@ final netWorthSeriesProvider = FutureProvider<NetWorthSeriesResult>((ref) async 
   );
 });
 
+/// Per-account historical value curve in the portfolio's base currency (e.g. USD).
+final accountNetWorthSeriesProvider = FutureProvider.family<
+    NetWorthSeriesResult,
+    ({String accountId, NetWorthRange range})>((ref, args) async {
+  final db = ref.watch(databaseProvider);
+  final accounts = ref.watch(accountsStreamProvider).valueOrNull ?? [];
+  final assets = ref.watch(assetsStreamProvider).valueOrNull ?? [];
+  final activities = ref.watch(activitiesStreamProvider).valueOrNull ?? [];
+  final quotes = ref.watch(quotesMapProvider);
+  final liveFx = ref.watch(liveFxMapProvider);
+  final baseCurrency = ref.watch(appSettingsProvider).baseCurrency;
+
+  final histPricesRows = await db.select(db.historicalPrices).get();
+  final histPrices = <String, Map<String, Decimal>>{};
+  for (final row in histPricesRows) {
+    final dec = DecimalUtils.tryParse(row.closePrice);
+    if (dec != null && dec > Decimal.zero) {
+      histPrices
+          .putIfAbsent(row.symbol.toUpperCase(), () => {})[row.dateKey] = dec;
+    }
+  }
+
+  final allFxRows = await db.select(db.fxRates).get();
+  final histFxRows = allFxRows.where((r) => r.dateKey != 'LIVE');
+  final histFx = <String, Map<String, Decimal>>{};
+  for (final row in histFxRows) {
+    if (row.quoteCurrency.toUpperCase() != baseCurrency.toUpperCase()) continue;
+    final dec = DecimalUtils.tryParse(row.rate);
+    if (dec != null && dec > Decimal.zero) {
+      histFx
+          .putIfAbsent(row.baseCurrency.toUpperCase(), () => {})[row.dateKey] =
+          dec;
+    }
+  }
+
+  return NetWorthEngine.reconstruct(
+    accounts: accounts,
+    assets: assets,
+    activities: activities,
+    historicalPricesBySymbol: histPrices,
+    liveQuotesBySymbol: quotes,
+    historicalFxToBase: histFx,
+    liveFxRates: liveFx,
+    baseCurrency: baseCurrency,
+    range: args.range,
+    filterAccountId: args.accountId,
+  );
+});
+
 class RefreshState {
   const RefreshState({this.isRefreshing = false, this.statusMessage});
   final bool isRefreshing;
@@ -312,6 +417,19 @@ class MarketRefreshNotifier extends StateNotifier<RefreshState> {
         earliestActivityDate: earliest,
       );
 
+      var pokemonUpdated = 0;
+      if (settings.enablePokemonTracking) {
+        final pkmTcgKey = await storage.read(key: 'api_pokemontcg');
+        final justTcgKey = await storage.read(key: 'api_justtcg');
+        final priceTrackerKey = await storage.read(key: 'api_pokemonpricetracker');
+        final pkmService = PokemonCardService(
+          pokemonTcgApiKey: pkmTcgKey,
+          justTcgApiKey: justTcgKey,
+          priceTrackerApiKey: priceTrackerKey,
+        );
+        pokemonUpdated = await pkmService.refreshPokemonCards(db: db);
+      }
+
       final liveFx = ref.read(liveFxMapProvider);
       final corpResult = await CorporateActionsService.syncEvents(
         db: db,
@@ -325,9 +443,12 @@ class MarketRefreshNotifier extends StateNotifier<RefreshState> {
             settings.copyWith(lastRefreshIso: DateTime.now().toIso8601String()),
           );
       ref.invalidate(netWorthSeriesProvider);
+      ref.invalidate(accountNetWorthSeriesProvider);
+      ref.invalidate(assetComparisonProvider);
 
       final msg =
           'Updated ${report.updatedSymbols.length} assets, ${report.fxPairsUpdated} FX pairs'
+          '${pokemonUpdated > 0 ? ', $pokemonUpdated Pokémon cards' : ''}'
           '${corpResult.autoPostedCount > 0 ? ', ${corpResult.autoPostedCount} auto-dividends posted' : ''}'
           '${corpResult.queuedPendingCount > 0 ? ', ${corpResult.queuedPendingCount} pending actions' : ''}.';
       state = RefreshState(isRefreshing: false, statusMessage: msg);
@@ -361,11 +482,15 @@ class AssetPerfSeries {
   final double totalReturnPercent;
 }
 
+/// Independent timeframe selector for the Analytics Asset Performance Comparison card.
+final compareRangeProvider =
+    StateProvider<NetWorthRange>((ref) => NetWorthRange.oneYear);
+
 final assetComparisonProvider =
     FutureProvider<Map<String, AssetPerfSeries>>((ref) async {
   final db = ref.watch(databaseProvider);
   final portfolio = ref.watch(portfolioProvider);
-  final range = ref.watch(netWorthRangeProvider);
+  final range = ref.watch(compareRangeProvider);
   final quotes = ref.watch(quotesMapProvider);
 
   // Deduplicate held assets by symbol

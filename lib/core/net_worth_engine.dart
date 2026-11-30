@@ -73,13 +73,22 @@ class NetWorthEngine {
     required Map<String, Decimal> liveFxRates,
     required String baseCurrency,
     required NetWorthRange range,
+    String? filterAccountId,
     DateTime? nowOverride,
   }) {
     final now = nowOverride ?? DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final base = baseCurrency.trim().toUpperCase();
 
-    if (activities.isEmpty) {
+    final scopedActivities = filterAccountId == null
+        ? activities
+        : activities
+            .where((a) =>
+                a.accountId == filterAccountId ||
+                a.counterpartyAccountId == filterAccountId)
+            .toList();
+
+    if (scopedActivities.isEmpty) {
       return NetWorthSeriesResult(
         points: [
           NetWorthPoint(
@@ -97,8 +106,8 @@ class NetWorthEngine {
       );
     }
 
-    final sorted = List<Activity>.from(activities)
-      ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    final sorted = List<Activity>.from(scopedActivities)
+      ..sort(AccountingEngine.compareActivities);
 
     final assetMap = {for (final a in assets) a.id: a};
     final firstDate = DateTime(
@@ -295,12 +304,63 @@ class NetWorthEngine {
               break;
 
             case ActivityType.transferInternal:
-              if (act.assetId == null) {
-                addCash(cur, -(cashAmt + fee));
-                final dstCur = (act.counterpartyCurrency ?? cur).toUpperCase();
-                addCash(dstCur, cQty > Decimal.zero ? cQty : cashAmt);
-              } else if (fee > Decimal.zero) {
-                addCash(cur, -fee);
+              if (filterAccountId != null) {
+                final isOutbound = act.accountId == filterAccountId;
+                final isInbound = act.counterpartyAccountId == filterAccountId;
+                if (act.assetId != null && qty > Decimal.zero) {
+                  final assetObj = assetMap[act.assetId!];
+                  final assetPrice = assetObj != null
+                      ? lookupPrice(assetObj, dayKey, isToday)
+                      : unitPrice;
+                  final flowBase =
+                      DecimalUtils.quantizeCash(qty * assetPrice * fx, base);
+                  if (isOutbound && !isInbound) {
+                    final next =
+                        (qtyByAssetId[act.assetId!] ?? Decimal.zero) - qty;
+                    if (next <= Decimal.zero) {
+                      qtyByAssetId.remove(act.assetId!);
+                    } else {
+                      qtyByAssetId[act.assetId!] = next;
+                    }
+                    if (fee > Decimal.zero) addCash(cur, -fee);
+                    cumulativeNetInvested -= flowBase;
+                    externalNetFlowToday -= flowBase;
+                    xirrFlows.add(_CashFlowEvent(day, flowBase.toDouble()));
+                  } else if (isInbound && !isOutbound) {
+                    qtyByAssetId[act.assetId!] =
+                        (qtyByAssetId[act.assetId!] ?? Decimal.zero) + qty;
+                    cumulativeNetInvested += flowBase;
+                    externalNetFlowToday += flowBase;
+                    xirrFlows.add(_CashFlowEvent(day, -flowBase.toDouble()));
+                  }
+                } else {
+                  final dstCur = (act.counterpartyCurrency ?? cur).toUpperCase();
+                  final dstAmt = cQty > Decimal.zero ? cQty : cashAmt;
+                  if (isOutbound && !isInbound) {
+                    addCash(cur, -(cashAmt + fee));
+                    final flowBase =
+                        DecimalUtils.quantizeCash(cashAmt * fx, base);
+                    cumulativeNetInvested -= flowBase;
+                    externalNetFlowToday -= flowBase;
+                    xirrFlows.add(_CashFlowEvent(day, flowBase.toDouble()));
+                  } else if (isInbound && !isOutbound) {
+                    addCash(dstCur, dstAmt);
+                    final dstFx = lookupFx(dstCur, dayKey);
+                    final flowBase =
+                        DecimalUtils.quantizeCash(dstAmt * dstFx, base);
+                    cumulativeNetInvested += flowBase;
+                    externalNetFlowToday += flowBase;
+                    xirrFlows.add(_CashFlowEvent(day, -flowBase.toDouble()));
+                  }
+                }
+              } else {
+                if (act.assetId == null) {
+                  addCash(cur, -(cashAmt + fee));
+                  final dstCur = (act.counterpartyCurrency ?? cur).toUpperCase();
+                  addCash(dstCur, cQty > Decimal.zero ? cQty : cashAmt);
+                } else if (fee > Decimal.zero) {
+                  addCash(cur, -fee);
+                }
               }
               break;
 

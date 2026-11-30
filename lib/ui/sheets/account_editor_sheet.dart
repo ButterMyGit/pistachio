@@ -242,7 +242,12 @@ class _AccountEditorSheetState extends ConsumerState<_AccountEditorSheet> {
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
-                    children: AccountType.values.map((t) {
+                    children: AccountType.values
+                        .where((t) =>
+                            t != AccountType.collectiblesBinder ||
+                            ref.watch(appSettingsProvider).enablePokemonTracking ||
+                            _accountType == AccountType.collectiblesBinder)
+                        .map((t) {
                       final selected = _accountType == t;
                       return ChoiceChip(
                         label: Text(t.label),

@@ -157,6 +157,7 @@ class ImportUtils {
         AssetClass.digitalAsset => AssetSubType.crypto.dbValue,
         AssetClass.preciousMetal => AssetSubType.metal.dbValue,
         AssetClass.cash => AssetSubType.fiat.dbValue,
+        AssetClass.collectible => AssetSubType.pokemonCard.dbValue,
         AssetClass.equity => AssetSubType.stock.dbValue,
       };
       final companion = AssetsCompanion.insert(

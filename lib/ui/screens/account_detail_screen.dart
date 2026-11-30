@@ -2,34 +2,166 @@ import 'dart:convert';
 
 import 'package:decimal/decimal.dart';
 import 'package:drift/drift.dart' hide Column;
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:pistachio/core/accounting_engine.dart';
 import 'package:pistachio/core/money.dart';
+import 'package:pistachio/core/net_worth_engine.dart';
 import 'package:pistachio/data/db/app_database.dart';
 import 'package:pistachio/data/models/enums.dart';
+import 'package:pistachio/services/pokemon_card_service.dart';
 import 'package:pistachio/state/app_providers.dart';
 import 'package:pistachio/theme/cashew_icons.dart';
 import 'package:pistachio/theme/cashew_theme.dart';
 import 'package:pistachio/ui/sheets/account_editor_sheet.dart';
+import 'package:pistachio/ui/sheets/pokemon_card_sheet.dart';
 import 'package:pistachio/ui/sheets/quick_entry_sheet.dart';
 import 'package:pistachio/ui/widgets/cashew_cards.dart';
+import 'package:pistachio/ui/widgets/chart_helpers.dart';
 import 'package:pistachio/ui/widgets/tag_picker_widget.dart';
+import 'package:uuid/uuid.dart';
 
-class AccountDetailScreen extends ConsumerWidget {
+class AccountDetailScreen extends ConsumerStatefulWidget {
   const AccountDetailScreen({super.key, required this.accountId});
 
   final String accountId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AccountDetailScreen> createState() =>
+      _AccountDetailScreenState();
+}
+
+class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
+  NetWorthRange _range = NetWorthRange.oneYear;
+  int? _scrubIndex;
+
+  Future<void> _showCorrectCashBalanceDialog(
+    AccountSummary summary,
+    AppSettings settings,
+  ) async {
+    final acct = summary.account;
+    final cur = acct.defaultCurrency;
+    final currentCash = summary.cashBalances[cur] ?? Decimal.zero;
+    final ctrl = TextEditingController(text: DecimalUtils.toDbString(currentCash));
+
+    final target = await showDialog<Decimal>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          final parsed = DecimalUtils.tryParse(ctrl.text);
+          final diff = parsed != null ? parsed - currentCash : null;
+          return AlertDialog(
+            title: Text('Correct $cur Cash Balance'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Current recorded $cur cash in ${acct.name}: ${DecimalUtils.formatCurrency(currentCash, cur)}',
+                  style: const TextStyle(fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ctrl,
+                  autofocus: true,
+                  keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true, signed: false),
+                  decoration: InputDecoration(
+                    labelText: 'Actual $cur Cash Balance',
+                    prefixText: Currencies.metaOf(cur).symbol,
+                  ),
+                  onChanged: (_) => setDlgState(() {}),
+                ),
+                if (diff != null && diff != Decimal.zero) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    diff > Decimal.zero
+                        ? 'Will record a +${DecimalUtils.formatCurrency(diff, cur)} reconciliation deposit.'
+                        : 'Will record a -${DecimalUtils.formatCurrency(diff.abs(), cur)} reconciliation withdrawal.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: diff > Decimal.zero
+                          ? PistachioColors.of(ctx).gain
+                          : PistachioColors.of(ctx).loss,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: (parsed == null || parsed < Decimal.zero)
+                    ? null
+                    : () => Navigator.pop(ctx, parsed),
+                child: const Text('Apply'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (target == null) return;
+    final diff = DecimalUtils.quantizeCash(target - currentCash, cur);
+    if (diff == Decimal.zero) return;
+
+    final db = ref.read(databaseProvider);
+    final liveFx = ref.read(liveFxMapProvider);
+    final fx = AccountingEngine.resolveFxRate(cur, settings.baseCurrency, liveFx);
+    await db.into(db.activities).insert(
+          ActivitiesCompanion.insert(
+            id: const Uuid().v4(),
+            accountId: acct.id,
+            activityType: (diff > Decimal.zero
+                    ? ActivityType.deposit
+                    : ActivityType.withdrawal)
+                .dbValue,
+            timestamp: DateTime.now(),
+            cashAmount: Value(DecimalUtils.toDbString(diff.abs())),
+            currency: Value(cur),
+            fxRateToBase: Value(DecimalUtils.toDbString(fx)),
+            source: const Value('manual'),
+            notes: Value(
+              'Balance correction (${DecimalUtils.formatCurrency(currentCash, cur)} → ${DecimalUtils.formatCurrency(target, cur)})',
+            ),
+          ),
+        );
+    ref.invalidate(netWorthSeriesProvider);
+    ref.invalidate(accountNetWorthSeriesProvider);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              '${acct.name} $cur cash updated to ${DecimalUtils.formatCurrency(target, cur)}.'),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final portfolio = ref.watch(portfolioProvider);
-    final summary = portfolio.accountById(accountId);
+    final summary = portfolio.accountById(widget.accountId);
     final settings = ref.watch(appSettingsProvider);
     final categories = ref.watch(categoriesStreamProvider).valueOrNull ?? [];
-    final holdingCats = ref.watch(holdingCategoriesStreamProvider).valueOrNull ?? [];
+    final holdingCats =
+        ref.watch(holdingCategoriesStreamProvider).valueOrNull ?? [];
+    final allActs = ref.watch(activitiesStreamProvider).valueOrNull ?? [];
+    final allAssets = ref.watch(assetsStreamProvider).valueOrNull ?? [];
+    final allAccounts = ref.watch(accountsStreamProvider).valueOrNull ?? [];
+    final seriesAsync = ref.watch(
+      accountNetWorthSeriesProvider((accountId: widget.accountId, range: _range)),
+    );
     final pColors = PistachioColors.of(context);
+    final cs = Theme.of(context).colorScheme;
 
     if (summary == null) {
       return Scaffold(
@@ -41,6 +173,44 @@ class AccountDetailScreen extends ConsumerWidget {
     final acct = summary.account;
     final color = Color(acct.colorValue);
     final catMap = {for (final c in categories) c.id: c};
+    final assetMap = {for (final a in allAssets) a.id: a};
+    final accountMap = {for (final a in allAccounts) a.id: a};
+    final actById = {for (final a in allActs) a.id: a};
+    final accountActs = allActs
+        .where((a) =>
+            a.accountId == widget.accountId ||
+            a.counterpartyAccountId == widget.accountId)
+        .toList();
+
+    final series = seriesAsync.valueOrNull;
+    NetWorthPoint? scrubbedPoint;
+    if (_scrubIndex != null &&
+        series != null &&
+        _scrubIndex! >= 0 &&
+        _scrubIndex! < series.points.length) {
+      scrubbedPoint = series.points[_scrubIndex!];
+    }
+
+    final displayValue = scrubbedPoint?.netWorthBase ?? summary.totalValueBase;
+    final displayTitle = scrubbedPoint != null
+        ? DateFormat('EEE, MMM d, yyyy').format(scrubbedPoint.date)
+        : AccountType.fromDb(acct.accountType).label;
+
+    Decimal displayChange;
+    Decimal displayChangePct;
+    if (scrubbedPoint != null && series != null && series.points.isNotEmpty) {
+      final firstVal = series.points.first.netWorthBase;
+      displayChange = scrubbedPoint.netWorthBase - firstVal;
+      displayChangePct = firstVal > Decimal.zero
+          ? DecimalUtils.percent(displayChange, firstVal)
+          : Decimal.zero;
+    } else if (series != null && series.points.length >= 2) {
+      displayChange = series.periodChangeBase;
+      displayChangePct = series.periodChangePercent;
+    } else {
+      displayChange = summary.unrealizedGainBase;
+      displayChangePct = summary.unrealizedGainPercent;
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -49,43 +219,97 @@ class AccountDetailScreen extends ConsumerWidget {
           IconButton(
             tooltip: 'Edit Account',
             onPressed: () => showAccountEditorSheet(context, existing: acct),
-            icon: const Icon(Icons.edit_rounded),
+            icon: const Icon(Icons.edit_outlined),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Account Actions',
+            onSelected: (val) {
+              if (val == 'correct_balance') {
+                _showCorrectCashBalanceDialog(summary, settings);
+              } else if (val == 'transfer') {
+                showQuickEntrySheet(
+                  context,
+                  initialAccountId: widget.accountId,
+                  initialType: ActivityType.transferInternal,
+                );
+              } else if (val == 'pokemon') {
+                showAddPokemonCardSheet(context,
+                    initialAccountId: widget.accountId);
+              }
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: 'correct_balance',
+                child: Row(
+                  children: [
+                    Icon(Icons.tune_rounded, size: 20),
+                    SizedBox(width: 12),
+                    Text('Correct Cash Balance'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'transfer',
+                child: Row(
+                  children: [
+                    Icon(Icons.swap_horiz_rounded, size: 20),
+                    SizedBox(width: 12),
+                    Text('Transfer Balance'),
+                  ],
+                ),
+              ),
+              if (settings.enablePokemonTracking)
+                const PopupMenuItem(
+                  value: 'pokemon',
+                  child: Row(
+                    children: [
+                      Icon(Icons.style_rounded, size: 20),
+                      SizedBox(width: 12),
+                      Text('Add Pokémon Card'),
+                    ],
+                  ),
+                ),
+            ],
           ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () =>
-            showQuickEntrySheet(context, initialAccountId: accountId),
+            showQuickEntrySheet(context, initialAccountId: widget.accountId),
         icon: const Icon(Icons.add_rounded),
-        label: const Text('Add Activity'),
+        label: const Text('Add Transaction'),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
         children: [
-          // Account Header Card
+          // 1. Account Value + Interactive History Chart (in base currency USD)
           CashewCard(
             borderColor: color.withValues(alpha: 0.35),
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    CashewIcons.badge(acct.iconName, color: color, size: 48),
+                    CashewIcons.badge(acct.iconName, color: color, size: 42),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            AccountType.fromDb(acct.accountType).label,
+                            displayTitle,
                             style: TextStyle(
-                                color: pColors.textMuted,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12.5),
+                              color: scrubbedPoint != null
+                                  ? cs.primary
+                                  : pColors.textMuted,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12.5,
+                            ),
                           ),
                           Text(
                             DecimalUtils.formatCurrency(
-                              summary.totalValueBase,
+                              displayValue,
                               settings.baseCurrency,
                               privacyMode: settings.privacyMode,
                             ),
@@ -95,33 +319,29 @@ class AccountDetailScreen extends ConsumerWidget {
                         ],
                       ),
                     ),
+                    CashewPill(
+                      label: settings.baseCurrency,
+                      color: color,
+                      compact: true,
+                    ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
                   runSpacing: 6,
                   children: [
                     GainLossBadge(
-                      amountBase: summary.unrealizedGainBase,
+                      amountBase: displayChange,
                       currency: settings.baseCurrency,
-                      percent: summary.unrealizedGainPercent,
+                      percent: displayChangePct,
                       privacyMode: settings.privacyMode,
                     ),
                     CashewPill(
-                      label: CostBasisMethod.fromDb(acct.costBasisMethod)
-                          .label
-                          .split(' ')
-                          .first,
-                      color: color,
-                      compact: true,
-                    ),
-                    CashewPill(
-                      label: DividendBehavior.fromDb(acct.dividendBehavior) ==
-                              DividendBehavior.autoPost
-                          ? 'Auto-Div'
-                          : 'Div Queue',
-                      color: pColors.upcoming,
+                      label: scrubbedPoint != null
+                          ? 'Since ${DateFormat('MMM d').format(series!.points.first.date)}'
+                          : '${_range.label} Change',
+                      color: cs.primary,
                       compact: true,
                     ),
                     if (summary.dividendsBase > Decimal.zero)
@@ -133,18 +353,214 @@ class AccountDetailScreen extends ConsumerWidget {
                       ),
                   ],
                 ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  height: 150,
+                  child: Builder(
+                    builder: (_) {
+                      if (series == null) {
+                        if (seriesAsync.isLoading) {
+                          return const Center(
+                              child: CircularProgressIndicator());
+                        }
+                        return const SizedBox.shrink();
+                      }
+                      if (series.points.length < 2 || settings.privacyMode) {
+                        return Center(
+                          child: Text(
+                            settings.privacyMode
+                                ? 'Chart hidden in privacy mode'
+                                : 'Refresh prices to view historical balance over time.',
+                            style: TextStyle(
+                                color: pColors.textMuted, fontSize: 12),
+                          ),
+                        );
+                      }
+                      final spots = <FlSpot>[];
+                      for (var i = 0; i < series.points.length; i++) {
+                        spots.add(FlSpot(
+                          i.toDouble(),
+                          series.points[i].netWorthBase.toDouble(),
+                        ));
+                      }
+                      final bounds = computeNiceAxis(
+                        spots.map((s) => s.y),
+                        targetIntervals: 3,
+                        clampMinZero: true,
+                      );
+                      final lineColor = series.periodChangeBase >= Decimal.zero
+                          ? pColors.gain
+                          : pColors.loss;
+                      return LineChart(
+                        duration: const Duration(milliseconds: 340),
+                        curve: Curves.easeOutCubic,
+                        LineChartData(
+                          minY: bounds.minY,
+                          maxY: bounds.maxY,
+                          gridData: FlGridData(
+                            show: true,
+                            drawVerticalLine: false,
+                            horizontalInterval: bounds.interval,
+                            getDrawingHorizontalLine: (_) => FlLine(
+                              color: pColors.divider,
+                              strokeWidth: 0.9,
+                            ),
+                          ),
+                          titlesData: FlTitlesData(
+                            topTitles: const AxisTitles(
+                                sideTitles: SideTitles(showTitles: false)),
+                            rightTitles: const AxisTitles(
+                                sideTitles: SideTitles(showTitles: false)),
+                            bottomTitles: const AxisTitles(
+                                sideTitles: SideTitles(showTitles: false)),
+                            leftTitles: AxisTitles(
+                              sideTitles: SideTitles(
+                                showTitles: true,
+                                reservedSize: 50,
+                                interval: bounds.interval,
+                                getTitlesWidget: (v, meta) {
+                                  if (v == meta.min || v == meta.max) {
+                                    // Keep clean endpoints inside bounds
+                                  }
+                                  return SideTitleWidget(
+                                    meta: meta,
+                                    space: 6,
+                                    child: Text(
+                                      formatCompactAxisCurrency(
+                                          v, settings.baseCurrency),
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        color: pColors.textMuted,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                          borderData: FlBorderData(show: false),
+                          lineTouchData: LineTouchData(
+                            enabled: true,
+                            handleBuiltInTouches: true,
+                            touchCallback: (event, response) {
+                              if (!event.isInterestedForInteractions ||
+                                  response == null ||
+                                  response.lineBarSpots == null ||
+                                  response.lineBarSpots!.isEmpty) {
+                                if (_scrubIndex != null) {
+                                  setState(() => _scrubIndex = null);
+                                }
+                                return;
+                              }
+                              final idx =
+                                  response.lineBarSpots!.first.x.round();
+                              if (idx != _scrubIndex) {
+                                HapticFeedback.selectionClick();
+                                setState(() => _scrubIndex = idx);
+                              }
+                            },
+                            getTouchedSpotIndicator: (_, spotIndexes) =>
+                                spotIndexes.map((_) {
+                              return TouchedSpotIndicatorData(
+                                FlLine(
+                                  color: lineColor.withValues(alpha: 0.55),
+                                  strokeWidth: 1.5,
+                                  dashArray: const [4, 4],
+                                ),
+                                FlDotData(
+                                  show: true,
+                                  getDotPainter: (_, __, ___, ____) =>
+                                      FlDotCirclePainter(
+                                    radius: 5.5,
+                                    color: lineColor,
+                                    strokeWidth: 2.5,
+                                    strokeColor: Colors.white,
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                            touchTooltipData: LineTouchTooltipData(
+                              getTooltipItems: (spots) =>
+                                  spots.map((_) => null).toList(),
+                            ),
+                          ),
+                          lineBarsData: [
+                            LineChartBarData(
+                              spots: spots,
+                              isCurved: true,
+                              curveSmoothness: 0.2,
+                              color: lineColor,
+                              barWidth: 2.5,
+                              dotData: const FlDotData(show: false),
+                              belowBarData: BarAreaData(
+                                show: true,
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    lineColor.withValues(alpha: 0.24),
+                                    lineColor.withValues(alpha: 0.0),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: NetWorthRange.values.map((r) {
+                    final sel = r == _range;
+                    return GestureDetector(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() {
+                          _range = r;
+                          _scrubIndex = null;
+                        });
+                      },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: sel
+                              ? cs.primary.withValues(alpha: 0.2)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          r.label,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: sel ? cs.primary : pColors.textMuted,
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
               ],
             ),
           ),
           const SizedBox(height: 16),
 
-          // Multi-Currency Cash Balances inside this account
-          const CashewSectionHeader(title: 'Cash Balances'),
+          // 2. Cash Balances with quick Adjust action
+          CashewSectionHeader(
+            title: 'Cash Balances',
+            actionLabel: 'Correct',
+            onAction: () => _showCorrectCashBalanceDialog(summary, settings),
+          ),
           if (summary.cashBalances.isEmpty)
             CashewCard(
               padding: const EdgeInsets.all(14),
               child: Text(
-                'Zero cash balance. Tap + Add Activity → Deposit to fund this account.',
+                'Zero cash balance (${acct.defaultCurrency} 0.00).',
                 style: TextStyle(color: pColors.textMuted, fontSize: 13),
               ),
             )
@@ -191,9 +607,15 @@ class AccountDetailScreen extends ConsumerWidget {
             ),
           const SizedBox(height: 18),
 
-          // Holdings inside this account
+          // 3. Holdings inside this account
           CashewSectionHeader(
-              title: 'Holdings (${summary.holdings.length})'),
+            title: 'Holdings (${summary.holdings.length})',
+            actionLabel: settings.enablePokemonTracking ? '+ Card' : null,
+            onAction: settings.enablePokemonTracking
+                ? () => showAddPokemonCardSheet(context,
+                    initialAccountId: widget.accountId)
+                : null,
+          ),
           if (summary.holdings.isEmpty)
             CashewCard(
               padding: const EdgeInsets.all(16),
@@ -206,9 +628,11 @@ class AccountDetailScreen extends ConsumerWidget {
             ...summary.holdings.map((h) {
               final cls = AssetClass.fromDb(h.asset.assetClass);
               final isMetal = cls == AssetClass.preciousMetal;
+              final pkmMeta = PokemonCardMeta.tryParse(h.asset.sectorWeightsJson);
               final assignedCatIds = holdingCats
                   .where((hc) =>
-                      hc.accountId == accountId && hc.assetId == h.asset.id)
+                      hc.accountId == widget.accountId &&
+                      hc.assetId == h.asset.id)
                   .map((hc) => hc.categoryId)
                   .toSet();
 
@@ -219,35 +643,60 @@ class AccountDetailScreen extends ConsumerWidget {
                     context,
                     ref,
                     h,
-                    categories,
                     assignedCatIds,
                     settings,
+                    actById,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         children: [
-                          CashewIcons.badge(cls.defaultIcon,
-                              color: color, size: 42),
+                          if (pkmMeta?.imageUrl != null)
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.network(
+                                pkmMeta!.imageUrl!,
+                                width: 38,
+                                height: 52,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => CashewIcons.badge(
+                                    cls.defaultIcon,
+                                    color: color,
+                                    size: 42),
+                              ),
+                            )
+                          else
+                            CashewIcons.badge(cls.defaultIcon,
+                                color: color, size: 42),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  h.asset.symbol,
+                                  pkmMeta != null
+                                      ? '${pkmMeta.cardName} #${pkmMeta.number}'
+                                      : h.asset.symbol,
                                   style: const TextStyle(
-                                      fontWeight: FontWeight.w700, fontSize: 16),
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 16),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                                 Text(
-                                  '${DecimalUtils.formatQuantity(h.quantity, privacyMode: settings.privacyMode)} ${isMetal ? 'fine oz t' : 'units'} · Avg ${DecimalUtils.formatCurrency(h.averageCostNative, h.asset.currency, privacyMode: settings.privacyMode)}',
+                                  pkmMeta != null
+                                      ? '${pkmMeta.setName} · ${pkmMeta.variantLabel}'
+                                      : '${DecimalUtils.formatQuantity(h.quantity, privacyMode: settings.privacyMode)} ${isMetal ? 'fine oz t' : 'units'} · Avg ${DecimalUtils.formatCurrency(h.averageCostNative, h.asset.currency, privacyMode: settings.privacyMode)}',
                                   style: TextStyle(
                                       fontSize: 12, color: pColors.textMuted),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ],
                             ),
                           ),
+                          const SizedBox(width: 8),
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
@@ -304,6 +753,64 @@ class AccountDetailScreen extends ConsumerWidget {
                 ),
               );
             }),
+
+          // 4. Recent Account Transactions (tappable to edit!)
+          if (accountActs.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            CashewSectionHeader(
+                title: 'Recent Transactions (${accountActs.length})'),
+            CashewCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                children: accountActs.take(10).map((act) {
+                  final type = ActivityType.fromDb(act.activityType);
+                  final asset =
+                      act.assetId != null ? assetMap[act.assetId] : null;
+                  final cash = DecimalUtils.parse(act.cashAmount);
+                  final qty = DecimalUtils.parse(act.quantity);
+                  final counterAcct = act.counterpartyAccountId != null
+                      ? accountMap[act.counterpartyAccountId]
+                      : null;
+                  final title = type == ActivityType.transferInternal &&
+                          counterAcct != null
+                      ? (act.accountId == widget.accountId
+                          ? 'Transfer → ${counterAcct.name}'
+                          : 'Transfer ← ${accountMap[act.accountId]?.name ?? 'Account'}')
+                      : (asset != null
+                          ? '${type.label} · ${asset.symbol}${act.isDrip ? ' (DRIP)' : ''}'
+                          : type.label);
+                  return ListTile(
+                    dense: true,
+                    onTap: () =>
+                        showQuickEntrySheet(context, existingActivity: act),
+                    title: Text(
+                      title,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 14),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      '${DateFormat('MMM d, yyyy').format(act.timestamp)}${act.notes.isNotEmpty ? ' · ${act.notes}' : ''}',
+                      style: TextStyle(fontSize: 11.5, color: pColors.textMuted),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: Text(
+                      cash > Decimal.zero
+                          ? DecimalUtils.formatCurrency(cash, act.currency,
+                              privacyMode: settings.privacyMode)
+                          : (qty > Decimal.zero
+                              ? '${DecimalUtils.formatQuantity(qty, maxDecimals: 6)} ${asset?.symbol ?? ''}'
+                              : '—'),
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 13.5),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -313,87 +820,238 @@ class AccountDetailScreen extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     HoldingPosition h,
-    List<Category> allCategories,
     Set<String> assignedCatIds,
     AppSettings settings,
+    Map<String, Activity> actById,
   ) {
     final pColors = PistachioColors.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final pkmMeta = PokemonCardMeta.tryParse(h.asset.sectorWeightsJson);
+    final showFxImpact =
+        h.asset.currency.toUpperCase() != settings.baseCurrency.toUpperCase() ||
+            h.fxImpactBase != Decimal.zero;
+
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => StatefulBuilder(
-        builder: (ctx, setSheetState) {
-          final selected = Set<String>.from(assignedCatIds);
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        '${h.asset.symbol} · ${h.asset.name}',
-                        style: const TextStyle(
-                            fontSize: 19, fontWeight: FontWeight.w700),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final currentIds = Set<String>.from(assignedCatIds);
+          final sectorCtrl = TextEditingController(text: h.asset.sector);
+          return DraggableScrollableSheet(
+            initialChildSize: 0.78,
+            maxChildSize: 0.94,
+            minChildSize: 0.48,
+            expand: false,
+            builder: (_, scrollCtrl) => ListView(
+              controller: scrollCtrl,
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Theme.of(ctx).dividerColor,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    if (pkmMeta?.imageUrl != null) ...[
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Image.network(
+                          pkmMeta!.imageUrl!,
+                          width: 48,
+                          height: 66,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                        ),
                       ),
-                      const Spacer(),
-                      IconButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        icon: const Icon(Icons.close_rounded),
+                      const SizedBox(width: 12),
+                    ],
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            pkmMeta != null
+                                ? '${pkmMeta.cardName} #${pkmMeta.number}'
+                                : h.asset.symbol,
+                            style: const TextStyle(
+                                fontSize: 21, fontWeight: FontWeight.w700),
+                          ),
+                          Text(
+                            pkmMeta != null
+                                ? '${pkmMeta.setName} · ${pkmMeta.variantLabel}'
+                                : h.asset.name,
+                            style: TextStyle(
+                                color: pColors.textMuted, fontSize: 13),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+
+                // Quick Position Actions (Buy / Sell / Dividend)
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          showQuickEntrySheet(
+                            context,
+                            initialAccountId: widget.accountId,
+                            initialType: ActivityType.buy,
+                            initialAsset: h.asset,
+                          );
+                        },
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: const Text('Buy'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          showQuickEntrySheet(
+                            context,
+                            initialAccountId: widget.accountId,
+                            initialType: ActivityType.sell,
+                            initialAsset: h.asset,
+                          );
+                        },
+                        icon: const Icon(Icons.sell_outlined, size: 18),
+                        label: const Text('Sell'),
+                      ),
+                    ),
+                    if (AssetClass.fromDb(h.asset.assetClass) ==
+                        AssetClass.equity) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            showQuickEntrySheet(
+                              context,
+                              initialAccountId: widget.accountId,
+                              initialType: ActivityType.dividend,
+                              initialAsset: h.asset,
+                            );
+                          },
+                          icon: const Icon(Icons.payments_outlined, size: 18),
+                          label: const Text('Div'),
+                        ),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                  ],
+                ),
+                const SizedBox(height: 14),
+
+                // Contextual Position Summary Metrics (no $0 FX clutter on USD holdings!)
+                CashewCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
                     children: [
-                      CashewPill(
-                        label:
-                            'Asset P&L ${DecimalUtils.formatCurrency(h.assetReturnBase, settings.baseCurrency, showSign: true, privacyMode: settings.privacyMode)}',
-                        color: h.assetReturnBase >= Decimal.zero
+                      _DetailRow(
+                        label: 'Market Value',
+                        value: DecimalUtils.formatCurrency(
+                          h.marketValueBase,
+                          settings.baseCurrency,
+                          privacyMode: settings.privacyMode,
+                        ),
+                      ),
+                      const Divider(height: 16),
+                      _DetailRow(
+                        label: 'Cost Basis',
+                        value: DecimalUtils.formatCurrency(
+                          h.costBasisBase,
+                          settings.baseCurrency,
+                          privacyMode: settings.privacyMode,
+                        ),
+                      ),
+                      const Divider(height: 16),
+                      _DetailRow(
+                        label: 'Unrealized P&L',
+                        value:
+                            '${DecimalUtils.formatCurrency(h.unrealizedGainBase, settings.baseCurrency, showSign: true, privacyMode: settings.privacyMode)} (${DecimalUtils.formatPercent(h.unrealizedGainPercent)})',
+                        valueColor: h.unrealizedGainBase >= Decimal.zero
                             ? pColors.gain
                             : pColors.loss,
                       ),
-                      CashewPill(
-                        label:
-                            'FX Impact ${DecimalUtils.formatCurrency(h.fxImpactBase, settings.baseCurrency, showSign: true, privacyMode: settings.privacyMode)}',
-                        color: h.fxImpactBase >= Decimal.zero
-                            ? pColors.upcoming
-                            : pColors.warning,
+                      const Divider(height: 16),
+                      _DetailRow(
+                        label: 'Avg Cost → Live Price',
+                        value:
+                            '${DecimalUtils.formatCurrency(h.averageCostNative, h.asset.currency, privacyMode: settings.privacyMode)} → ${DecimalUtils.formatCurrency(h.marketPriceNative, h.asset.currency, privacyMode: settings.privacyMode)}',
                       ),
-                      if (h.realizedGainBase != Decimal.zero)
-                        CashewPill(
-                          label:
-                              'Realized ${DecimalUtils.formatCurrency(h.realizedGainBase, settings.baseCurrency, showSign: true, privacyMode: settings.privacyMode)}',
-                          color: h.realizedGainBase >= Decimal.zero
-                              ? pColors.gain
-                              : pColors.loss,
+                      if (showFxImpact) ...[
+                        const Divider(height: 16),
+                        _DetailRow(
+                          label: 'FX Currency Impact (${h.asset.currency} → ${settings.baseCurrency})',
+                          value: DecimalUtils.formatCurrency(
+                            h.fxImpactBase,
+                            settings.baseCurrency,
+                            showSign: true,
+                            privacyMode: settings.privacyMode,
+                          ),
+                          valueColor: h.fxImpactBase >= Decimal.zero
+                              ? pColors.upcoming
+                              : pColors.warning,
                         ),
+                      ],
+                      if (h.dividendsBase > Decimal.zero) ...[
+                        const Divider(height: 16),
+                        _DetailRow(
+                          label: 'Total Dividends',
+                          value: DecimalUtils.formatCurrency(
+                            h.dividendsBase,
+                            settings.baseCurrency,
+                            privacyMode: settings.privacyMode,
+                          ),
+                          valueColor: pColors.gain,
+                        ),
+                      ],
                     ],
                   ),
-                  const SizedBox(height: 14),
-                  const Text('Tags',
-                      style: TextStyle(fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 8),
-                  AppliedTagsSection(
-                    selectedIds: selected,
+                ),
+                const SizedBox(height: 14),
+
+                // Tags Card
+                CashewCard(
+                  padding: const EdgeInsets.all(14),
+                  child: AppliedTagsSection(
+                    selectedIds: currentIds,
                     onChanged: (next) async {
                       final db = ref.read(databaseProvider);
-                      await (db.delete(db.holdingCategories)
-                            ..where((t) =>
-                                t.accountId.equals(accountId) &
-                                t.assetId.equals(h.asset.id)))
-                          .go();
-                      for (final cid in next) {
+                      final removed = currentIds.difference(next);
+                      final added = next.difference(currentIds);
+                      for (final cid in removed) {
+                        await (db.delete(db.holdingCategories)
+                              ..where((t) =>
+                                  t.accountId.equals(widget.accountId) &
+                                  t.assetId.equals(h.asset.id) &
+                                  t.categoryId.equals(cid)))
+                            .go();
+                      }
+                      for (final cid in added) {
                         await db
                             .into(db.holdingCategories)
                             .insertOnConflictUpdate(
                               HoldingCategoriesCompanion.insert(
-                                accountId: accountId,
+                                accountId: widget.accountId,
                                 assetId: h.asset.id,
                                 categoryId: cid,
                               ),
@@ -402,43 +1060,141 @@ class AccountDetailScreen extends ConsumerWidget {
                       assignedCatIds
                         ..clear()
                         ..addAll(next);
-                      setSheetState(() {});
+                      setModalState(() {});
                     },
                   ),
+                ),
+
+                if (AssetClass.fromDb(h.asset.assetClass) ==
+                    AssetClass.equity) ...[
                   const SizedBox(height: 14),
-                  Text('Open Tax Lots (${h.openLots.length})',
-                      style: const TextStyle(fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 6),
-                  ...h.openLots.map((lot) => ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          '${DateFormat('MMM d, yyyy').format(lot.acquiredAt)} · '
-                          '${DecimalUtils.formatQuantity(lot.remainingQuantity, privacyMode: settings.privacyMode)} units',
-                        ),
-                        subtitle: Text(
-                          'Unit Cost: ${DecimalUtils.formatCurrency(DecimalUtils.rationalToDecimal(lot.unitCostNative, scale: 4), lot.currency, privacyMode: settings.privacyMode)} · FX ${lot.fxRateAtAcquisition}',
-                        ),
-                        trailing: Text(
-                          DecimalUtils.formatCurrency(
-                            lot.costBasisBase,
-                            settings.baseCurrency,
-                            privacyMode: settings.privacyMode,
+                  CashewCard(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Financial Sector',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: pColors.textMuted,
                           ),
-                          style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
-                      )),
-                  if (AssetClass.fromDb(h.asset.assetClass) ==
-                      AssetClass.equity) ...[
-                    const SizedBox(height: 12),
-                    OutlinedButton.icon(
-                      onPressed: () => _showSectorOverrideDialog(ctx, ref, h.asset),
-                      icon: const Icon(Icons.pie_chart_outline_rounded),
-                      label: const Text('Edit Sector / ETF Look-Through Weights'),
+                        const SizedBox(height: 10),
+                        DropdownButtonFormField<String>(
+                          initialValue: FinancialSectors.gicsSectors
+                                  .contains(sectorCtrl.text)
+                              ? sectorCtrl.text
+                              : null,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Sector Override',
+                          ),
+                          items: FinancialSectors.gicsSectors
+                              .map((s) =>
+                                  DropdownMenuItem(value: s, child: Text(s)))
+                              .toList(),
+                          onChanged: (v) async {
+                            if (v == null) return;
+                            final db = ref.read(databaseProvider);
+                            await (db.update(db.assets)
+                                  ..where((t) => t.id.equals(h.asset.id)))
+                                .write(AssetsCompanion(sector: Value(v)));
+                          },
+                        ),
+                        if (h.asset.sectorWeightsJson != null &&
+                            h.asset.sectorWeightsJson!.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            'ETF Look-Through: ${_formatWeightsSummary(h.asset.sectorWeightsJson!)}',
+                            style: TextStyle(
+                                fontSize: 12, color: pColors.textMuted),
+                          ),
+                        ],
+                      ],
                     ),
-                  ],
+                  ),
                 ],
-              ),
+
+                const SizedBox(height: 14),
+
+                // Editable Open Tax Lots!
+                CashewCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            'Open Tax Lots (${h.openLots.length})',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: pColors.textMuted,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            'Tap lot to edit',
+                            style: TextStyle(fontSize: 11.5, color: cs.primary),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      ...h.openLots.map((lot) {
+                        final unitCost = DecimalUtils.rationalToDecimal(
+                            lot.unitCostNative,
+                            scale: 4);
+                        final backingAct = actById[lot.lotId];
+                        return ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            '${DecimalUtils.formatQuantity(lot.remainingQuantity)} @ ${DecimalUtils.formatCurrency(unitCost, lot.currency)}',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(
+                            'Acquired ${DateFormat('MMM d, yyyy').format(lot.acquiredAt)}'
+                            '${lot.metalGrossWeight != null ? ' · Gross ${DecimalUtils.formatQuantity(lot.metalGrossWeight!, maxDecimals: 4)} ${lot.metalWeightUnit?.shortLabel ?? ''} (${lot.metalPurity ?? ''})' : ''}',
+                            style: TextStyle(
+                                fontSize: 11.5, color: pColors.textMuted),
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                DecimalUtils.formatCurrency(
+                                  lot.costBasisBase,
+                                  settings.baseCurrency,
+                                  privacyMode: settings.privacyMode,
+                                ),
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700),
+                              ),
+                              if (backingAct != null) ...[
+                                const SizedBox(width: 4),
+                                Icon(Icons.edit_outlined,
+                                    size: 16, color: pColors.textMuted),
+                              ],
+                            ],
+                          ),
+                          onTap: backingAct == null
+                              ? null
+                              : () {
+                                  Navigator.pop(ctx);
+                                  showQuickEntrySheet(
+                                    context,
+                                    existingActivity: backingAct,
+                                  );
+                                },
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+              ],
             ),
           );
         },
@@ -446,79 +1202,52 @@ class AccountDetailScreen extends ConsumerWidget {
     );
   }
 
-  Future<void> _showSectorOverrideDialog(
-    BuildContext context,
-    WidgetRef ref,
-    Asset asset,
-  ) async {
-    var selectedSector =
-        asset.sector.isNotEmpty ? asset.sector : FinancialSectors.gicsSectors.first;
-    final jsonCtrl = TextEditingController(text: asset.sectorWeightsJson ?? '');
+  String _formatWeightsSummary(String jsonStr) {
+    try {
+      final decoded = jsonDecode(jsonStr) as Map<String, dynamic>;
+      final sorted = decoded.entries.toList()
+        ..sort((a, b) => (b.value as num).compareTo(a.value as num));
+      return sorted
+          .take(4)
+          .map((e) => '${e.key} ${((e.value as num) * 100).toStringAsFixed(0)}%')
+          .join(' · ');
+    } catch (_) {
+      return '';
+    }
+  }
+}
 
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('${asset.symbol} Sector Metadata'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<String>(
-                initialValue: FinancialSectors.gicsSectors.contains(selectedSector)
-                    ? selectedSector
-                    : FinancialSectors.gicsSectors.first,
-                decoration: const InputDecoration(labelText: 'Primary GICS Sector'),
-                items: FinancialSectors.gicsSectors
-                    .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                    .toList(),
-                onChanged: (v) {
-                  if (v != null) selectedSector = v;
-                },
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: jsonCtrl,
-                maxLines: 5,
-                decoration: const InputDecoration(
-                  labelText: 'ETF Look-Through Weights JSON (optional)',
-                  hintText: '{"Technology": 31.5, "Healthcare": 12.0}',
-                ),
-              ),
-            ],
+class _DetailRow extends StatelessWidget {
+  const _DetailRow({
+    required this.label,
+    required this.value,
+    this.valueColor,
+  });
+
+  final String label;
+  final String value;
+  final Color? valueColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final pColors = PistachioColors.of(context);
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: TextStyle(fontSize: 13, color: pColors.textMuted),
           ),
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () async {
-              final rawJson = jsonCtrl.text.trim();
-              if (rawJson.isNotEmpty) {
-                try {
-                  jsonDecode(rawJson);
-                } catch (_) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    const SnackBar(content: Text('Invalid JSON format.')),
-                  );
-                  return;
-                }
-              }
-              final db = ref.read(databaseProvider);
-              await (db.update(db.assets)..where((t) => t.id.equals(asset.id)))
-                  .write(
-                AssetsCompanion(
-                  sector: Value(selectedSector),
-                  sectorWeightsJson:
-                      Value(rawJson.isEmpty ? null : rawJson),
-                  manualSectorOverride: const Value(true),
-                ),
-              );
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('Save'),
+        Text(
+          value,
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 14,
+            color: valueColor,
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
