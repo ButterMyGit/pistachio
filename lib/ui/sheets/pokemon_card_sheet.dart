@@ -38,11 +38,14 @@ class _AddPokemonCardSheet extends ConsumerStatefulWidget {
 
 class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
   final _searchCtrl = TextEditingController();
+  final _customSetCtrl = TextEditingController();
+  final _certCtrl = TextEditingController();
   final _qtyCtrl = TextEditingController(text: '1');
-  final _paidCtrl = TextEditingController();
+  final _unitPaidCtrl = TextEditingController();
   final _marketCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
 
+  bool _isSealedMode = false;
   bool _searching = false;
   bool _hasSearched = false;
   bool _fetchingVal = false;
@@ -54,6 +57,8 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
   String _printing = 'holofoil';
   bool _isGraded = false;
   String _condition = 'Near Mint';
+  String _sealedCondition = 'Sealed / Mint';
+  String _sealedKind = 'PC ETB';
   String _grader = 'PSA';
   String _grade = '10';
   bool _isGift = false;
@@ -79,8 +84,10 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _customSetCtrl.dispose();
+    _certCtrl.dispose();
     _qtyCtrl.dispose();
-    _paidCtrl.dispose();
+    _unitPaidCtrl.dispose();
     _marketCtrl.dispose();
     _notesCtrl.dispose();
     super.dispose();
@@ -101,10 +108,13 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
     setState(() {
       _searching = true;
       _hasSearched = true;
+      _selected = null;
     });
     try {
       final svc = await _buildService();
-      final results = await svc.searchCards(q);
+      final results = _isSealedMode
+          ? await svc.searchSealed(q)
+          : await svc.searchCards(q);
       if (mounted) {
         setState(() {
           _hits = results;
@@ -116,23 +126,68 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
     }
   }
 
-  Future<void> _refreshSelectedValuation() async {
-    final hit = _selected;
+  Future<void> _selectHit(PokemonCardSearchHit hit) async {
+    setState(() {
+      _selected = hit;
+      _fetchingVal = true;
+      if (hit.isSealed && hit.sealedKind != null && hit.sealedKind!.isNotEmpty) {
+        if (PokemonCardService.sealedKinds.contains(hit.sealedKind)) {
+          _sealedKind = hit.sealedKind!;
+        }
+      }
+      if (hit.tcgplayerPrices.isNotEmpty) {
+        _printing = hit.tcgplayerPrices.keys.first;
+        _marketCtrl.text =
+            DecimalUtils.toDbString(hit.tcgplayerPrices.values.first);
+        _valuationSource = hit.source;
+      }
+    });
+
+    // For TCGdex card search results, load full card detail (set name, live TCGplayer prices & productId!)
+    var activeHit = hit;
+    if (!hit.isSealed && hit.source == 'tcgdex') {
+      final svc = await _buildService();
+      final detail = await svc.fetchTcgDexCardDetail(hit.cardId);
+      if (detail != null && mounted) {
+        activeHit = detail;
+        setState(() {
+          _selected = detail;
+          if (detail.tcgplayerPrices.isNotEmpty) {
+            _printing = detail.tcgplayerPrices.keys.first;
+            _marketCtrl.text =
+                DecimalUtils.toDbString(detail.tcgplayerPrices.values.first);
+            _valuationSource = detail.source;
+          }
+        });
+      }
+    }
+
+    await _refreshSelectedValuation(overrideHit: activeHit);
+  }
+
+  Future<void> _refreshSelectedValuation(
+      {PokemonCardSearchHit? overrideHit}) async {
+    final hit = overrideHit ?? _selected;
     if (hit == null) return;
-    setState(() => _fetchingVal = true);
+    if (mounted) setState(() => _fetchingVal = true);
     try {
       final svc = await _buildService();
       final meta = PokemonCardMeta(
         cardId: hit.cardId,
         cardName: hit.name,
-        setName: hit.setName,
+        setName: hit.setName.isNotEmpty ? hit.setName : _customSetCtrl.text.trim(),
         number: hit.number,
         imageUrl: hit.imageUrl,
+        tcgplayerId: hit.tcgplayerId,
         printing: _printing,
-        condition: _condition,
-        isGraded: _isGraded,
-        grader: _isGraded ? _grader : null,
-        grade: _isGraded ? _grade : null,
+        condition: _isSealedMode ? _sealedCondition : _condition,
+        isGraded: !_isSealedMode && _isGraded,
+        grader: (!_isSealedMode && _isGraded) ? _grader : null,
+        grade: (!_isSealedMode && _isGraded) ? _grade : null,
+        certNumber:
+            (!_isSealedMode && _isGraded) ? _certCtrl.text.trim() : null,
+        isSealed: _isSealedMode,
+        sealedKind: _isSealedMode ? _sealedKind : null,
       );
       final val = await svc.fetchCardValuation(meta);
       if (mounted) {
@@ -149,31 +204,16 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
     }
   }
 
-  void _selectHit(PokemonCardSearchHit hit) {
-    final defaultPrinting = hit.tcgplayerPrices.isNotEmpty
-        ? hit.tcgplayerPrices.keys.first
-        : 'holofoil';
-    final initialPrice = hit.tcgplayerPrices[defaultPrinting];
-    setState(() {
-      _selected = hit;
-      _printing = defaultPrinting;
-      _valuationSource =
-          initialPrice != null ? 'pokemontcg_tcgplayer' : null;
-      if (initialPrice != null) {
-        _marketCtrl.text = DecimalUtils.toDbString(initialPrice);
-      }
-    });
-    _refreshSelectedValuation();
-  }
-
   Future<void> _save() async {
     final hit = _selected;
     if (hit == null || _accountId == null) return;
     final qty = DecimalUtils.tryParse(_qtyCtrl.text) ?? Decimal.one;
     if (qty <= Decimal.zero) return;
-    final paidTotal = _isGift
+
+    final unitPaid = _isGift
         ? Decimal.zero
-        : (DecimalUtils.tryParse(_paidCtrl.text) ?? Decimal.zero);
+        : (DecimalUtils.tryParse(_unitPaidCtrl.text) ?? Decimal.zero);
+    final paidTotal = DecimalUtils.quantizeCash(qty * unitPaid, 'USD');
     final marketPrice =
         DecimalUtils.tryParse(_marketCtrl.text) ?? Decimal.zero;
 
@@ -181,29 +221,48 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
     try {
       final db = ref.read(databaseProvider);
       const uuid = Uuid();
-      final variantSuffix = _isGraded
-          ? '${_grader}_$_grade'
-          : _condition.replaceAll(' ', '').toUpperCase();
-      final symbol =
-          'PKM:${hit.cardId.toUpperCase()}:${_printing.toUpperCase()}:$variantSuffix';
+      final certClean = _certCtrl.text.trim();
+      final setClean = hit.setName.isNotEmpty
+          ? hit.setName
+          : _customSetCtrl.text.trim();
+
+      final variantSuffix = _isSealedMode
+          ? 'SEALED_${_sealedKind.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase()}'
+          : (_isGraded
+              ? '${_grader}_$_grade${certClean.isNotEmpty ? '_$certClean' : ''}'
+              : _condition.replaceAll(' ', '').toUpperCase());
+
+      final idCore = hit.cardId
+          .replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '')
+          .toUpperCase();
+      final symbol = _isSealedMode
+          ? 'PKM:SEALED:$idCore:$variantSuffix'
+          : 'PKM:$idCore:${_printing.toUpperCase()}:$variantSuffix';
 
       final meta = PokemonCardMeta(
         cardId: hit.cardId,
         cardName: hit.name,
-        setName: hit.setName,
+        setName: setClean,
         number: hit.number,
         imageUrl: hit.imageUrl,
-        printing: _printing,
-        condition: _condition,
-        isGraded: _isGraded,
-        grader: _isGraded ? _grader : null,
-        grade: _isGraded ? _grade : null,
+        tcgplayerId: hit.tcgplayerId,
+        printing: _isSealedMode ? 'sealed' : _printing,
+        condition: _isSealedMode ? _sealedCondition : _condition,
+        isGraded: !_isSealedMode && _isGraded,
+        grader: (!_isSealedMode && _isGraded) ? _grader : null,
+        grade: (!_isSealedMode && _isGraded) ? _grade : null,
+        certNumber: (!_isSealedMode && _isGraded && certClean.isNotEmpty)
+            ? certClean
+            : null,
+        isSealed: _isSealedMode,
+        sealedKind: _isSealedMode ? _sealedKind : null,
       );
 
       final existing = await db.findAssetBySymbol(symbol);
       final assetId = existing?.id ?? uuid.v4();
-      final displayName =
-          '${hit.name} #${hit.number} (${hit.setName}) · ${meta.variantLabel}';
+      final displayName = _isSealedMode
+          ? '${hit.name}${setClean.isNotEmpty ? ' ($setClean)' : ''} · ${meta.variantLabel}'
+          : '${hit.name}${hit.number.isNotEmpty ? ' #${hit.number}' : ''}${setClean.isNotEmpty ? ' ($setClean)' : ''} · ${meta.variantLabel}';
 
       if (existing == null) {
         await db.into(db.assets).insert(
@@ -214,7 +273,7 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                 assetClass: AssetClass.collectible.dbValue,
                 subType: Value(AssetSubType.pokemonCard.dbValue),
                 currency: const Value('USD'),
-                sector: const Value('Pokémon Cards'),
+                sector: Value(_isSealedMode ? 'Pokémon Sealed' : 'Pokémon Cards'),
                 sectorWeightsJson: Value(meta.toJsonString()),
               ),
             );
@@ -222,13 +281,29 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
 
       final now = DateTime.now();
       final todayKey = MarketDataService.dateKeyOf(now);
-      if (marketPrice > Decimal.zero) {
+      final acqKey = MarketDataService.dateKeyOf(_acquiredDate);
+
+      // Seed BOTH purchase-date historical price AND today's market price so
+      // value comparison & historical net worth charts immediately work!
+      if (unitPaid > Decimal.zero && acqKey != todayKey) {
+        await db.into(db.historicalPrices).insertOnConflictUpdate(
+              HistoricalPricesCompanion.insert(
+                symbol: symbol,
+                dateKey: acqKey,
+                closePrice: DecimalUtils.toDbString(unitPaid),
+                currency: const Value('USD'),
+                source: const Value('cost_basis'),
+              ),
+            );
+      }
+      final quotePrice = marketPrice > Decimal.zero ? marketPrice : unitPaid;
+      if (quotePrice > Decimal.zero) {
         await db.into(db.priceQuotes).insertOnConflictUpdate(
               PriceQuotesCompanion.insert(
                 symbol: symbol,
-                price: DecimalUtils.toDbString(marketPrice),
+                price: DecimalUtils.toDbString(quotePrice),
                 currency: const Value('USD'),
-                previousClose: Value(DecimalUtils.toDbString(marketPrice)),
+                previousClose: Value(DecimalUtils.toDbString(quotePrice)),
                 source: Value(_valuationSource ?? 'manual'),
                 updatedAt: Value(now),
               ),
@@ -237,15 +312,18 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
               HistoricalPricesCompanion.insert(
                 symbol: symbol,
                 dateKey: todayKey,
-                closePrice: DecimalUtils.toDbString(marketPrice),
+                closePrice: DecimalUtils.toDbString(quotePrice),
                 currency: const Value('USD'),
+                source: Value(_valuationSource ?? 'manual'),
               ),
             );
       }
 
-      final unitPaid = qty > Decimal.zero && paidTotal > Decimal.zero
-          ? DecimalUtils.div(paidTotal, qty, scale: 2)
-          : Decimal.zero;
+      final defaultNote = [
+        if (setClean.isNotEmpty) setClean,
+        if (hit.number.isNotEmpty) '#${hit.number}',
+        meta.variantLabel,
+      ].join(' · ');
 
       if (_isGift || paidTotal == Decimal.zero) {
         await db.into(db.activities).insert(
@@ -262,11 +340,10 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                 source: const Value('pokemon_tracker'),
                 notes: Value(_notesCtrl.text.trim().isNotEmpty
                     ? _notesCtrl.text.trim()
-                    : '${meta.variantLabel} (Pull / Gift)'),
+                    : '$defaultNote (Pull / Gift)'),
               ),
             );
       } else {
-        // Auto-fund deposit + buy so binder cash stays clean at $0.00
         await db.into(db.activities).insert(
               ActivitiesCompanion.insert(
                 id: uuid.v4(),
@@ -276,7 +353,7 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                 cashAmount: Value(DecimalUtils.toDbString(paidTotal)),
                 currency: const Value('USD'),
                 source: const Value('pokemon_tracker'),
-                notes: Value('Funding for ${hit.name} #${hit.number}'),
+                notes: Value('Funding for ${hit.name}'),
               ),
             );
         await db.into(db.activities).insert(
@@ -293,13 +370,14 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                 source: const Value('pokemon_tracker'),
                 notes: Value(_notesCtrl.text.trim().isNotEmpty
                     ? _notesCtrl.text.trim()
-                    : '${hit.setName} #${hit.number} · ${meta.variantLabel}'),
+                    : defaultNote),
               ),
             );
       }
 
       ref.invalidate(netWorthSeriesProvider);
       ref.invalidate(accountNetWorthSeriesProvider);
+      ref.invalidate(assetComparisonProvider);
       if (mounted) Navigator.pop(context, true);
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -320,7 +398,7 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
           iconName: 'folder.png',
           title: 'Create a Binder Account First',
           subtitle:
-              'Create a Collectibles / Binder account to organize your Pokémon cards.',
+              'Create a Collectibles / Binder account to organize your Pokémon cards and sealed items.',
           buttonLabel: 'Create Account',
           onButtonTap: () async {
             final created = await showAccountEditorSheet(context);
@@ -340,7 +418,15 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
       if (!(_selected?.tcgplayerPrices.containsKey('normal') ?? false)) 'normal',
       if (!(_selected?.tcgplayerPrices.containsKey('reverseHolofoil') ?? false))
         'reverseHolofoil',
+      if (!(_selected?.tcgplayerPrices.containsKey('1stEditionHolofoil') ??
+          false))
+        '1stEditionHolofoil',
     ];
+
+    final qtyDec = DecimalUtils.tryParse(_qtyCtrl.text) ?? Decimal.one;
+    final unitPaidDec =
+        _isGift ? Decimal.zero : (DecimalUtils.tryParse(_unitPaidCtrl.text) ?? Decimal.zero);
+    final totalPaidPreview = DecimalUtils.quantizeCash(qtyDec * unitPaidDec, 'USD');
 
     return DraggableScrollableSheet(
       initialChildSize: 0.92,
@@ -366,7 +452,7 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
             Row(
               children: [
                 const Text(
-                  'Add Pokémon Card',
+                  'Add Pokémon Item',
                   style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
                 ),
                 const Spacer(),
@@ -378,14 +464,47 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
             ),
             const SizedBox(height: 8),
 
-            // 1. Card Search Card
+            // Mode Switcher: Single Card vs Sealed Product (PC ETB, Booster Box, etc.)
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<bool>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(
+                    value: false,
+                    icon: Icon(Icons.style_rounded, size: 17),
+                    label: Text('Single Card'),
+                  ),
+                  ButtonSegment(
+                    value: true,
+                    icon: Icon(Icons.inventory_2_outlined, size: 17),
+                    label: Text('Sealed (ETB / Box)'),
+                  ),
+                ],
+                selected: {_isSealedMode},
+                onSelectionChanged: (s) {
+                  setState(() {
+                    _isSealedMode = s.first;
+                    _hits = const [];
+                    _selected = null;
+                    _hasSearched = false;
+                    _valuationSource = null;
+                  });
+                },
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // 1. Search Card / Sealed Product
             CashewCard(
               padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Search Card (Pokémon TCG API · TCGplayer)',
+                    _isSealedMode
+                        ? 'Search Sealed Product (PC ETB, Booster Box, Bundle...)'
+                        : 'Search by Name or Card # (e.g. "Umbreon", "SM241")',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
@@ -399,9 +518,11 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                         child: TextField(
                           controller: _searchCtrl,
                           textInputAction: TextInputAction.search,
-                          decoration: const InputDecoration(
-                            hintText: 'e.g. Charizard, Umbreon VMAX, Pikachu...',
-                            prefixIcon: Icon(Icons.search_rounded),
+                          decoration: InputDecoration(
+                            hintText: _isSealedMode
+                                ? 'e.g. Prismatic Evolutions PC ETB...'
+                                : 'e.g. Umbreon & Darkrai GX or SM241...',
+                            prefixIcon: const Icon(Icons.search_rounded),
                           ),
                           onSubmitted: (_) => _runSearch(),
                         ),
@@ -420,36 +541,60 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                       ),
                     ],
                   ),
-                  if (_selected == null && _hasSearched && !_searching && _hits.isEmpty) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      'No matching cards returned. Try a shorter name (e.g. "Charizard") or add manually below.',
-                      style: TextStyle(fontSize: 12.5, color: pColors.textMuted),
-                    ),
+                  if (_selected == null) ...[
                     const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                      onPressed: () {
-                        final customName = _searchCtrl.text.trim().isNotEmpty
-                            ? _searchCtrl.text.trim()
-                            : 'Custom Pokémon Card';
-                        setState(() {
-                          _selected = PokemonCardSearchHit(
-                            cardId:
-                                'custom-${DateTime.now().millisecondsSinceEpoch}',
-                            name: customName,
-                            setName: 'Custom / Japanese / Promo',
-                            number: '001',
-                          );
-                          _printing = 'holofoil';
-                        });
-                      },
-                      icon: const Icon(Icons.edit_note_rounded, size: 18),
-                      label: const Text('Add Card Manually'),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                        ),
+                        onPressed: () {
+                          final rawName = _searchCtrl.text.trim();
+                          final fallback = _isSealedMode
+                              ? (rawName.isNotEmpty
+                                  ? rawName
+                                  : 'Pokémon Center ETB')
+                              : (rawName.isNotEmpty
+                                  ? rawName
+                                  : 'Custom Pokémon Card');
+                          setState(() {
+                            _selected = PokemonCardSearchHit(
+                              cardId:
+                                  'custom-${DateTime.now().millisecondsSinceEpoch}',
+                              name: fallback,
+                              setName: '',
+                              number: '',
+                              isSealed: _isSealedMode,
+                              sealedKind: _isSealedMode ? _sealedKind : null,
+                              source: 'manual',
+                            );
+                          });
+                        },
+                        icon: const Icon(Icons.edit_note_rounded, size: 18),
+                        label: Text(_isSealedMode
+                            ? 'Enter Sealed Product Manually (PC ETB / Box)'
+                            : 'Enter Card Manually'),
+                      ),
+                    ),
+                  ],
+                  if (_selected == null &&
+                      _hasSearched &&
+                      !_searching &&
+                      _hits.isEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      _isSealedMode
+                          ? 'No API results (add a free JustTCG or PokemonPriceTracker key in Advanced Settings for live sealed lookup, or tap "Enter Sealed Product Manually" above).'
+                          : 'No matching cards found. Try a shorter query (e.g. "Umbreon" or "SM241") or tap "Enter Card Manually" above.',
+                      style:
+                          TextStyle(fontSize: 12, color: pColors.textMuted),
                     ),
                   ],
                   if (_selected == null && _hits.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    ..._hits.take(10).map((hit) {
+                    const SizedBox(height: 8),
+                    ..._hits.take(15).map((hit) {
                       final topPrice = hit.tcgplayerPrices.values.firstOrNull;
                       return ListTile(
                         contentPadding: const EdgeInsets.symmetric(vertical: 2),
@@ -465,13 +610,23 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                                       const Icon(Icons.style_rounded),
                                 ),
                               )
-                            : const Icon(Icons.style_rounded),
+                            : Icon(_isSealedMode
+                                ? Icons.inventory_2_outlined
+                                : Icons.style_rounded),
                         title: Text(
-                          '${hit.name} #${hit.number}',
+                          hit.number.isNotEmpty
+                              ? '${hit.name} #${hit.number}'
+                              : hit.name,
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                         subtitle: Text(
-                          hit.setName,
+                          [
+                            if (hit.setName.isNotEmpty) hit.setName,
+                            if (hit.sealedKind != null &&
+                                hit.sealedKind!.isNotEmpty)
+                              hit.sealedKind!,
+                            if (!hit.isSealed) hit.cardId,
+                          ].join(' · '),
                           style: TextStyle(
                               fontSize: 12, color: pColors.textMuted),
                         ),
@@ -483,7 +638,7 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                                   color: pColors.gain,
                                 ),
                               )
-                            : null,
+                            : const Icon(Icons.chevron_right_rounded, size: 18),
                         onTap: () => _selectHit(hit),
                       );
                     }),
@@ -509,6 +664,14 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                                 errorBuilder: (_, __, ___) =>
                                     const Icon(Icons.style_rounded, size: 36),
                               ),
+                            )
+                          else
+                            Icon(
+                              _isSealedMode
+                                  ? Icons.inventory_2_rounded
+                                  : Icons.style_rounded,
+                              size: 34,
+                              color: cs.primary,
                             ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -516,16 +679,19 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '${_selected!.name} #${_selected!.number}',
+                                  _selected!.number.isNotEmpty
+                                      ? '${_selected!.name} #${_selected!.number}'
+                                      : _selected!.name,
                                   style: const TextStyle(
                                       fontWeight: FontWeight.w700,
                                       fontSize: 15),
                                 ),
-                                Text(
-                                  _selected!.setName,
-                                  style: TextStyle(
-                                      fontSize: 12, color: pColors.textMuted),
-                                ),
+                                if (_selected!.setName.isNotEmpty)
+                                  Text(
+                                    _selected!.setName,
+                                    style: TextStyle(
+                                        fontSize: 12, color: pColors.textMuted),
+                                  ),
                               ],
                             ),
                           ),
@@ -536,6 +702,16 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                         ],
                       ),
                     ),
+                    if (_selected!.setName.isEmpty) ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _customSetCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Set / Expansion Name (optional)',
+                          hintText: 'e.g. Prismatic Evolutions, 151, Evolving Skies',
+                        ),
+                      ),
+                    ],
                   ],
                 ],
               ),
@@ -544,14 +720,16 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
             if (_selected != null) ...[
               const SizedBox(height: 12),
 
-              // 2. Condition / Grading Card
+              // 2. Sealed Type/Condition OR Card Raw Condition / Graded Slab + Cert #
               CashewCard(
                 padding: const EdgeInsets.all(14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Raw Condition or Graded Slab',
+                      _isSealedMode
+                          ? 'Sealed Product Details'
+                          : 'Condition or Graded Slab',
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700,
@@ -559,105 +737,148 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      child: SegmentedButton<bool>(
-                        showSelectedIcon: false,
-                        segments: const [
-                          ButtonSegment(value: false, label: Text('Raw Card')),
-                          ButtonSegment(value: true, label: Text('Graded Slab')),
-                        ],
-                        selected: {_isGraded},
-                        onSelectionChanged: (s) {
-                          setState(() => _isGraded = s.first);
-                          _refreshSelectedValuation();
+                    if (_isSealedMode) ...[
+                      DropdownButtonFormField<String>(
+                        initialValue: _sealedKind,
+                        isExpanded: true,
+                        decoration:
+                            const InputDecoration(labelText: 'Product Type'),
+                        items: PokemonCardService.sealedKinds
+                            .map((k) =>
+                                DropdownMenuItem(value: k, child: Text(k)))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) setState(() => _sealedKind = v);
                         },
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      initialValue: printings.contains(_printing)
-                          ? _printing
-                          : printings.first,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Printing'),
-                      items: printings
-                          .map((p) => DropdownMenuItem(value: p, child: Text(p)))
-                          .toList(),
-                      onChanged: (v) {
-                        if (v != null) {
-                          setState(() => _printing = v);
-                          _refreshSelectedValuation();
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    if (!_isGraded)
+                      const SizedBox(height: 12),
                       DropdownButtonFormField<String>(
-                        initialValue: _condition,
+                        initialValue: _sealedCondition,
                         isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Condition (JustTCG / TCGplayer)',
-                        ),
-                        items: PokemonCardService.rawConditions
+                        decoration:
+                            const InputDecoration(labelText: 'Box Condition'),
+                        items: PokemonCardService.sealedConditions
                             .map((c) =>
                                 DropdownMenuItem(value: c, child: Text(c)))
                             .toList(),
                         onChanged: (v) {
+                          if (v != null) setState(() => _sealedCondition = v);
+                        },
+                      ),
+                    ] else ...[
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<bool>(
+                          showSelectedIcon: false,
+                          segments: const [
+                            ButtonSegment(
+                                value: false, label: Text('Raw Card')),
+                            ButtonSegment(
+                                value: true, label: Text('Graded Slab')),
+                          ],
+                          selected: {_isGraded},
+                          onSelectionChanged: (s) {
+                            setState(() => _isGraded = s.first);
+                            _refreshSelectedValuation();
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        initialValue: printings.contains(_printing)
+                            ? _printing
+                            : printings.first,
+                        isExpanded: true,
+                        decoration:
+                            const InputDecoration(labelText: 'Printing'),
+                        items: printings
+                            .map((p) =>
+                                DropdownMenuItem(value: p, child: Text(p)))
+                            .toList(),
+                        onChanged: (v) {
                           if (v != null) {
-                            setState(() => _condition = v);
+                            setState(() => _printing = v);
                             _refreshSelectedValuation();
                           }
                         },
-                      )
-                    else
-                      Row(
-                        children: [
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              initialValue: _grader,
-                              isExpanded: true,
-                              decoration:
-                                  const InputDecoration(labelText: 'Grader'),
-                              items: PokemonCardService.graders
-                                  .map((g) => DropdownMenuItem(
-                                      value: g, child: Text(g)))
-                                  .toList(),
-                              onChanged: (v) {
-                                if (v != null) {
-                                  setState(() => _grader = v);
-                                  _refreshSelectedValuation();
-                                }
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              initialValue: _grade,
-                              isExpanded: true,
-                              decoration:
-                                  const InputDecoration(labelText: 'Grade'),
-                              items: PokemonCardService.grades
-                                  .map((g) => DropdownMenuItem(
-                                      value: g, child: Text(g)))
-                                  .toList(),
-                              onChanged: (v) {
-                                if (v != null) {
-                                  setState(() => _grade = v);
-                                  _refreshSelectedValuation();
-                                }
-                              },
-                            ),
-                          ),
-                        ],
                       ),
+                      const SizedBox(height: 12),
+                      if (!_isGraded)
+                        DropdownButtonFormField<String>(
+                          initialValue: _condition,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Condition (Raw)',
+                          ),
+                          items: PokemonCardService.rawConditions
+                              .map((c) =>
+                                  DropdownMenuItem(value: c, child: Text(c)))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) {
+                              setState(() => _condition = v);
+                              _refreshSelectedValuation();
+                            }
+                          },
+                        )
+                      else ...[
+                        Row(
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                initialValue: _grader,
+                                isExpanded: true,
+                                decoration:
+                                    const InputDecoration(labelText: 'Grader'),
+                                items: PokemonCardService.graders
+                                    .map((g) => DropdownMenuItem(
+                                        value: g, child: Text(g)))
+                                    .toList(),
+                                onChanged: (v) {
+                                  if (v != null) {
+                                    setState(() => _grader = v);
+                                    _refreshSelectedValuation();
+                                  }
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                initialValue: _grade,
+                                isExpanded: true,
+                                decoration:
+                                    const InputDecoration(labelText: 'Grade'),
+                                items: PokemonCardService.grades
+                                    .map((g) => DropdownMenuItem(
+                                        value: g, child: Text(g)))
+                                    .toList(),
+                                onChanged: (v) {
+                                  if (v != null) {
+                                    setState(() => _grade = v);
+                                    _refreshSelectedValuation();
+                                  }
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _certCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Cert # (optional)',
+                            hintText: 'e.g. 84920174',
+                          ),
+                        ),
+                      ],
+                    ],
                   ],
                 ),
               ),
               const SizedBox(height: 12),
 
-              // 3. Cost Basis, Live Market Value & Account
+              // 3. Price Paid Per Item, Date Bought, & Market Value
               CashewCard(
                 padding: const EdgeInsets.all(14),
                 child: Column(
@@ -685,10 +906,10 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                           .toList(),
                       onChanged: (v) => setState(() => _accountId = v),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Pulled from Pack / Gift (\$0 Cost)'),
+                      title: const Text('Pulled / Gift (\$0 Cost Basis)'),
                       value: _isGift,
                       onChanged: (v) => setState(() => _isGift = v),
                     ),
@@ -701,49 +922,29 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                             keyboardType: const TextInputType.numberWithOptions(
                                 decimal: true),
                             decoration: const InputDecoration(labelText: 'Qty'),
+                            onChanged: (_) => setState(() {}),
                           ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           flex: 2,
                           child: TextField(
-                            controller: _paidCtrl,
+                            controller: _unitPaidCtrl,
                             enabled: !_isGift,
                             keyboardType: const TextInputType.numberWithOptions(
                                 decimal: true),
                             decoration: InputDecoration(
                               labelText: _isGift
-                                  ? 'Cost Basis (\$0.00)'
-                                  : 'Total Paid (USD)',
+                                  ? 'Price Paid (\$0.00)'
+                                  : 'Price Paid / Item (USD)',
+                              helperText: !_isGift && qtyDec > Decimal.one
+                                  ? 'Total Paid: ${DecimalUtils.formatCurrency(totalPaidPreview, 'USD')}'
+                                  : null,
                             ),
+                            onChanged: (_) => setState(() {}),
                           ),
                         ),
                       ],
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _marketCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true),
-                      decoration: InputDecoration(
-                        labelText: 'Current Market Price / Card (USD)',
-                        helperText: _valuationSource != null
-                            ? 'Source: $_valuationSource (cached 12h in SQLite)'
-                            : 'Auto-filled from API or enter custom value',
-                        suffixIcon: IconButton(
-                          tooltip: 'Refresh API price',
-                          onPressed:
-                              _fetchingVal ? null : _refreshSelectedValuation,
-                          icon: _fetchingVal
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(
-                                      strokeWidth: 2),
-                                )
-                              : const Icon(Icons.sync_rounded),
-                        ),
-                      ),
                     ),
                     const SizedBox(height: 12),
                     InkWell(
@@ -761,12 +962,37 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                       },
                       child: InputDecorator(
                         decoration: const InputDecoration(
-                          labelText: 'Acquired Date',
+                          labelText: 'Date Bought',
                           suffixIcon:
                               Icon(Icons.calendar_today_rounded, size: 18),
                         ),
                         child: Text(
                             DateFormat('MMM d, yyyy').format(_acquiredDate)),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _marketCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true),
+                      decoration: InputDecoration(
+                        labelText: 'Current Market Value / Item (USD)',
+                        helperText: _valuationSource != null
+                            ? 'Source: $_valuationSource (cached 12h in SQLite)'
+                            : 'Auto-filled from TCGplayer or enter market value',
+                        suffixIcon: IconButton(
+                          tooltip: 'Refresh API price',
+                          onPressed:
+                              _fetchingVal ? null : _refreshSelectedValuation,
+                          icon: _fetchingVal
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2),
+                                )
+                              : const Icon(Icons.sync_rounded),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -790,7 +1016,9 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                           child: CircularProgressIndicator(
                               strokeWidth: 2, color: Colors.white),
                         )
-                      : const Text('Add Card to Portfolio'),
+                      : Text(_isSealedMode
+                          ? 'Add Sealed Item to Portfolio'
+                          : 'Add Card to Portfolio'),
                 ),
               ),
             ],

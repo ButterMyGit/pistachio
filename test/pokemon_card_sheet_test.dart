@@ -56,7 +56,9 @@ void main() {
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Add Pokémon Card'), findsOneWidget);
+    expect(find.text('Add Pokémon Item'), findsOneWidget);
+    expect(find.text('Single Card'), findsOneWidget);
+    expect(find.text('Sealed (ETB / Box)'), findsOneWidget);
     expect(find.text('Find'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

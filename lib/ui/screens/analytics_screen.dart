@@ -281,16 +281,18 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                               leftTitles: AxisTitles(
                                 sideTitles: SideTitles(
                                   showTitles: true,
-                                  reservedSize: 50,
+                                  reservedSize: 38,
                                   interval: bounds.interval,
                                   getTitlesWidget: (v, meta) => SideTitleWidget(
                                     meta: meta,
-                                    space: 6,
+                                    space: 3,
                                     child: Text(
                                       formatCompactAxisCurrency(
                                           v, settings.baseCurrency),
+                                      maxLines: 1,
+                                      softWrap: false,
                                       style: TextStyle(
-                                        fontSize: 10.5,
+                                        fontSize: 10,
                                         color: pColors.textMuted,
                                       ),
                                     ),
@@ -851,15 +853,17 @@ class _AssetComparisonCardState extends State<_AssetComparisonCard> {
                     leftTitles: AxisTitles(
                       sideTitles: SideTitles(
                         showTitles: true,
-                        reservedSize: 48,
+                        reservedSize: 36,
                         interval: bounds.interval,
                         getTitlesWidget: (v, meta) => SideTitleWidget(
                           meta: meta,
-                          space: 6,
+                          space: 3,
                           child: Text(
                             formatAxisPercent(v),
+                            maxLines: 1,
+                            softWrap: false,
                             style: TextStyle(
-                                fontSize: 10.5, color: pColors.textMuted),
+                                fontSize: 10, color: pColors.textMuted),
                           ),
                         ),
                       ),

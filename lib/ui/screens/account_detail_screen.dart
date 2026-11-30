@@ -199,10 +199,15 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
     Decimal displayChange;
     Decimal displayChangePct;
     if (scrubbedPoint != null && series != null && series.points.isNotEmpty) {
-      final firstVal = series.points.first.netWorthBase;
-      displayChange = scrubbedPoint.netWorthBase - firstVal;
-      displayChangePct = firstVal > Decimal.zero
-          ? DecimalUtils.percent(displayChange, firstVal)
+      final startPt = series.points.first;
+      displayChange = (scrubbedPoint.netWorthBase - startPt.netWorthBase) -
+          (scrubbedPoint.netInvestedBase - startPt.netInvestedBase);
+      final netNewIn =
+          scrubbedPoint.netInvestedBase - startPt.netInvestedBase;
+      final baseCap = startPt.netWorthBase +
+          (netNewIn > Decimal.zero ? netNewIn : Decimal.zero);
+      displayChangePct = baseCap > Decimal.zero
+          ? DecimalUtils.percent(displayChange, baseCap)
           : Decimal.zero;
     } else if (series != null && series.points.length >= 2) {
       displayChange = series.periodChangeBase;
@@ -416,25 +421,22 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                             leftTitles: AxisTitles(
                               sideTitles: SideTitles(
                                 showTitles: true,
-                                reservedSize: 50,
+                                reservedSize: 38,
                                 interval: bounds.interval,
-                                getTitlesWidget: (v, meta) {
-                                  if (v == meta.min || v == meta.max) {
-                                    // Keep clean endpoints inside bounds
-                                  }
-                                  return SideTitleWidget(
-                                    meta: meta,
-                                    space: 6,
-                                    child: Text(
-                                      formatCompactAxisCurrency(
-                                          v, settings.baseCurrency),
-                                      style: TextStyle(
-                                        fontSize: 10.5,
-                                        color: pColors.textMuted,
-                                      ),
+                                getTitlesWidget: (v, meta) => SideTitleWidget(
+                                  meta: meta,
+                                  space: 3,
+                                  child: Text(
+                                    formatCompactAxisCurrency(
+                                        v, settings.baseCurrency),
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: pColors.textMuted,
                                     ),
-                                  );
-                                },
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -676,7 +678,7 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                               children: [
                                 Text(
                                   pkmMeta != null
-                                      ? '${pkmMeta.cardName} #${pkmMeta.number}'
+                                      ? pkmMeta.shortTitle
                                       : h.asset.symbol,
                                   style: const TextStyle(
                                       fontWeight: FontWeight.w700,
@@ -880,7 +882,7 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                         children: [
                           Text(
                             pkmMeta != null
-                                ? '${pkmMeta.cardName} #${pkmMeta.number}'
+                                ? pkmMeta.shortTitle
                                 : h.asset.symbol,
                             style: const TextStyle(
                                 fontSize: 21, fontWeight: FontWeight.w700),

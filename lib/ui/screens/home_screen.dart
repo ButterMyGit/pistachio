@@ -676,15 +676,20 @@ class _NetWorthHeroCardState extends State<_NetWorthHeroCard> {
         ? DateFormat('EEE, MMM d, yyyy').format(scrubbedPoint.date)
         : 'Total Net Worth';
 
-    // Always reflects the currently selected time period (1W/1M/3M/YTD/1Y/ALL)
-    // or exact scrubbed delta since start of period!
+    // Always reflects true market return over the selected timeframe
+    // (deposits, withdrawals, and gifts excluded!) or scrubbed point delta.
     Decimal displayGain;
     Decimal displayPct;
     if (scrubbedPoint != null && series != null && series.points.isNotEmpty) {
-      final firstVal = series.points.first.netWorthBase;
-      displayGain = scrubbedPoint.netWorthBase - firstVal;
-      displayPct = firstVal > Decimal.zero
-          ? DecimalUtils.percent(displayGain, firstVal)
+      final startPt = series.points.first;
+      displayGain = (scrubbedPoint.netWorthBase - startPt.netWorthBase) -
+          (scrubbedPoint.netInvestedBase - startPt.netInvestedBase);
+      final netNewIn =
+          scrubbedPoint.netInvestedBase - startPt.netInvestedBase;
+      final baseCap = startPt.netWorthBase +
+          (netNewIn > Decimal.zero ? netNewIn : Decimal.zero);
+      displayPct = baseCap > Decimal.zero
+          ? DecimalUtils.percent(displayGain, baseCap)
           : Decimal.zero;
     } else if (series != null && series.points.length >= 2) {
       displayGain = series.periodChangeBase;
@@ -760,7 +765,7 @@ class _NetWorthHeroCardState extends State<_NetWorthHeroCard> {
               CashewPill(
                 label: scrubbedPoint != null && series != null
                     ? 'Since ${DateFormat('MMM d').format(series.points.first.date)}'
-                    : '${widget.selectedRange.label} Change',
+                    : '${widget.selectedRange.label} Return',
                 color: cs.primary,
                 compact: true,
               ),
@@ -837,16 +842,18 @@ class _NetWorthHeroCardState extends State<_NetWorthHeroCard> {
                       leftTitles: AxisTitles(
                         sideTitles: SideTitles(
                           showTitles: true,
-                          reservedSize: 50,
+                          reservedSize: 38,
                           interval: bounds.interval,
                           getTitlesWidget: (v, meta) => SideTitleWidget(
                             meta: meta,
-                            space: 6,
+                            space: 3,
                             child: Text(
                               formatCompactAxisCurrency(
                                   v, widget.settings.baseCurrency),
+                              maxLines: 1,
+                              softWrap: false,
                               style: TextStyle(
-                                fontSize: 10.5,
+                                fontSize: 10,
                                 color: pColors.textMuted,
                               ),
                             ),

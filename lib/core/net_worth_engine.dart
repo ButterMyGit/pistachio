@@ -368,11 +368,27 @@ class NetWorthEngine {
               if (act.assetId != null && qty > Decimal.zero) {
                 qtyByAssetId[act.assetId!] =
                     (qtyByAssetId[act.assetId!] ?? Decimal.zero) + qty;
-                final valNative = cashAmt > Decimal.zero ? cashAmt : qty * unitPrice;
-                final flowBase = DecimalUtils.quantizeCash(valNative * fx, base);
-                cumulativeNetInvested += flowBase;
-                externalNetFlowToday += flowBase;
-                xirrFlows.add(_CashFlowEvent(day, -flowBase.toDouble()));
+                final assetObj = assetMap[act.assetId!];
+                final costNative =
+                    cashAmt > Decimal.zero ? cashAmt : qty * unitPrice;
+                final costFlowBase =
+                    DecimalUtils.quantizeCash(costNative * fx, base);
+                // Value external inflows (including $0-cost gifts) at market value
+                // on arrival day for TWR / period return so gifts don't look like +4,900% gain!
+                final mktPrice = assetObj != null
+                    ? lookupPrice(assetObj, dayKey, isToday)
+                    : unitPrice;
+                final mktNative =
+                    mktPrice > Decimal.zero ? qty * mktPrice : costNative;
+                final mktFlowBase =
+                    DecimalUtils.quantizeCash(mktNative * fx, base);
+                cumulativeNetInvested += mktFlowBase;
+                externalNetFlowToday += mktFlowBase;
+                if (costFlowBase > Decimal.zero) {
+                  xirrFlows.add(_CashFlowEvent(day, -costFlowBase.toDouble()));
+                } else if (mktFlowBase > Decimal.zero) {
+                  xirrFlows.add(_CashFlowEvent(day, -mktFlowBase.toDouble()));
+                }
               } else {
                 final net = cashAmt - fee;
                 addCash(cur, net);
@@ -391,11 +407,21 @@ class NetWorthEngine {
                 } else {
                   qtyByAssetId[act.assetId!] = next;
                 }
-                final valNative = cashAmt > Decimal.zero ? cashAmt : qty * unitPrice;
-                final flowBase = DecimalUtils.quantizeCash(valNative * fx, base);
-                cumulativeNetInvested -= flowBase;
-                externalNetFlowToday -= flowBase;
-                xirrFlows.add(_CashFlowEvent(day, flowBase.toDouble()));
+                final assetObj = assetMap[act.assetId!];
+                final costNative =
+                    cashAmt > Decimal.zero ? cashAmt : qty * unitPrice;
+                final mktPrice = assetObj != null
+                    ? lookupPrice(assetObj, dayKey, isToday)
+                    : unitPrice;
+                final mktNative =
+                    mktPrice > Decimal.zero ? qty * mktPrice : costNative;
+                final mktFlowBase =
+                    DecimalUtils.quantizeCash(mktNative * fx, base);
+                cumulativeNetInvested -= mktFlowBase;
+                externalNetFlowToday -= mktFlowBase;
+                if (mktFlowBase > Decimal.zero) {
+                  xirrFlows.add(_CashFlowEvent(day, mktFlowBase.toDouble()));
+                }
               } else {
                 addCash(cur, -(cashAmt + fee));
                 final flowBase = DecimalUtils.quantizeCash(cashAmt * fx, base);
@@ -517,17 +543,18 @@ class NetWorthEngine {
 
     final startPoint = effectivePoints.first;
     final endPoint = effectivePoints.last;
-    final periodChange = endPoint.netWorthBase - startPoint.netWorthBase;
-    final periodPct = startPoint.netWorthBase > Decimal.zero
-        ? DecimalUtils.percent(periodChange, startPoint.netWorthBase)
-        : Decimal.zero;
+    // True market gain over the selected period (excluding new cash deposits,
+    // withdrawals, and received gifts/transfers so deposits aren't counted as profit!).
+    final periodMarketGain =
+        (endPoint.netWorthBase - startPoint.netWorthBase) -
+            (endPoint.netInvestedBase - startPoint.netInvestedBase);
 
     return NetWorthSeriesResult(
       points: effectivePoints,
       twrPercent: twrPct,
       xirrPercent: xirrPct,
-      periodChangeBase: periodChange,
-      periodChangePercent: periodPct,
+      periodChangeBase: periodMarketGain,
+      periodChangePercent: twrPct,
     );
   }
 

@@ -493,10 +493,25 @@ final assetComparisonProvider =
   final range = ref.watch(compareRangeProvider);
   final quotes = ref.watch(quotesMapProvider);
 
-  // Deduplicate held assets by symbol
-  final heldBySym = <String, String>{};
+  // Deduplicate held assets by symbol (and keep earliest lot date + avg cost
+  // so collectibles / Pokémon cards & sealed items also compare cleanly!)
+  final heldBySym = <String, ({String label, String name, DateTime? acqDate, double avgCost})>{};
   for (final h in portfolio.holdings) {
-    heldBySym[h.asset.symbol.toUpperCase()] = h.asset.name;
+    final sym = h.asset.symbol.toUpperCase();
+    final pkm = PokemonCardMeta.tryParse(h.asset.sectorWeightsJson);
+    final displayKey = pkm != null ? pkm.shortTitle : sym;
+    DateTime? earliest;
+    for (final lot in h.openLots) {
+      if (earliest == null || lot.acquiredAt.isBefore(earliest)) {
+        earliest = lot.acquiredAt;
+      }
+    }
+    heldBySym[sym] = (
+      label: displayKey,
+      name: pkm != null ? '${pkm.setName} · ${pkm.variantLabel}' : h.asset.name,
+      acqDate: earliest,
+      avgCost: h.averageCostNative.toDouble(),
+    );
   }
   if (heldBySym.isEmpty) return const {};
 
@@ -524,7 +539,12 @@ final assetComparisonProvider =
   final result = <String, AssetPerfSeries>{};
   for (final entry in heldBySym.entries) {
     final sym = entry.key;
+    final info = entry.value;
     final hist = Map<String, double>.from(bySym[sym] ?? {});
+    if (info.acqDate != null && info.avgCost > 0) {
+      final acqKey = MarketDataService.dateKeyOf(info.acqDate!);
+      hist.putIfAbsent(acqKey, () => info.avgCost);
+    }
     final liveQ = quotes[sym];
     if (liveQ != null) {
       final lp = double.tryParse(liveQ.price);
@@ -532,6 +552,16 @@ final assetComparisonProvider =
     }
     final keys = hist.keys.where((k) => k.compareTo(startKey) >= 0).toList()
       ..sort();
+    // If an item was bought before rangeStart and only has purchase + today price,
+    // still anchor it at rangeStart using its prior known price!
+    if (keys.length < 2 && hist.length >= 2) {
+      final allKeys = hist.keys.toList()..sort();
+      final before = allKeys.where((k) => k.compareTo(startKey) < 0).toList();
+      if (before.isNotEmpty && keys.isNotEmpty) {
+        hist[startKey] = hist[before.last]!;
+        keys.insert(0, startKey);
+      }
+    }
     if (keys.length < 2) continue;
 
     final basePrice = hist[keys.first]!;
@@ -545,9 +575,9 @@ final assetComparisonProvider =
       pts.add((date: dt, pct: pct));
     }
     if (pts.length >= 2) {
-      result[sym] = AssetPerfSeries(
-        symbol: sym,
-        name: entry.value,
+      result[info.label] = AssetPerfSeries(
+        symbol: info.label,
+        name: info.name,
         points: pts,
         totalReturnPercent: pts.last.pct,
       );
