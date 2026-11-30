@@ -19,6 +19,7 @@ class PokemonCardMeta {
     required this.number,
     this.imageUrl,
     this.tcgplayerId,
+    this.tcgcsvGroupId,
     this.printing = 'holofoil',
     this.condition = 'Near Mint',
     this.isGraded = false,
@@ -35,6 +36,7 @@ class PokemonCardMeta {
   final String number;
   final String? imageUrl;
   final String? tcgplayerId;
+  final int? tcgcsvGroupId;
   final String printing; // normal, holofoil, reverseHolofoil, 1stEditionHolofoil
   final String condition; // Near Mint, Lightly Played, Moderately Played, Heavily Played, Damaged
   final bool isGraded;
@@ -47,6 +49,23 @@ class PokemonCardMeta {
   String get shortTitle => isSealed
       ? cardName
       : (number.isNotEmpty ? '$cardName #$number' : cardName);
+
+  /// Always returns a reliable artwork URL — uses stored [imageUrl], falls back
+  /// to TCGplayer's public product CDN (using [tcgplayerId]), or Pokémon TCG CDN
+  /// (`images.pokemontcg.io/{setId}/{number}.png` — fixes `smp-SM241`!).
+  String? get resolvedImageUrl {
+    if (imageUrl != null && imageUrl!.isNotEmpty) return imageUrl;
+    if (tcgplayerId != null && tcgplayerId!.isNotEmpty) {
+      return 'https://tcgplayer-cdn.tcgplayer.com/product/${tcgplayerId}_in_400x400.jpg';
+    }
+    if (!isSealed && cardId.contains('-') && !cardId.startsWith('custom-')) {
+      final parts = cardId.split('-');
+      if (parts.length == 2 && parts[0].isNotEmpty && parts[1].isNotEmpty) {
+        return 'https://images.pokemontcg.io/${parts[0]}/${parts[1]}.png';
+      }
+    }
+    return null;
+  }
 
   String get variantLabel {
     if (isSealed) {
@@ -70,8 +89,9 @@ class PokemonCardMeta {
         'cardName': cardName,
         'setName': setName,
         'number': number,
-        if (imageUrl != null) 'imageUrl': imageUrl,
+        if (resolvedImageUrl != null) 'imageUrl': resolvedImageUrl,
         if (tcgplayerId != null) 'tcgplayerId': tcgplayerId,
+        if (tcgcsvGroupId != null) 'tcgcsvGroupId': tcgcsvGroupId,
         'printing': printing,
         'condition': condition,
         'isGraded': isGraded,
@@ -98,6 +118,9 @@ class PokemonCardMeta {
         number: (decoded['number'] ?? '').toString(),
         imageUrl: decoded['imageUrl']?.toString(),
         tcgplayerId: decoded['tcgplayerId']?.toString(),
+        tcgcsvGroupId: decoded['tcgcsvGroupId'] is int
+            ? decoded['tcgcsvGroupId'] as int
+            : int.tryParse(decoded['tcgcsvGroupId']?.toString() ?? ''),
         printing: (decoded['printing'] ?? 'holofoil').toString(),
         condition: (decoded['condition'] ?? 'Near Mint').toString(),
         isGraded: decoded['isGraded'] == true,
@@ -121,6 +144,7 @@ class PokemonCardSearchHit {
     required this.number,
     this.imageUrl,
     this.tcgplayerId,
+    this.tcgcsvGroupId,
     this.tcgplayerPrices = const {},
     this.isSealed = false,
     this.sealedKind,
@@ -133,23 +157,29 @@ class PokemonCardSearchHit {
   final String number;
   final String? imageUrl;
   final String? tcgplayerId;
+  final int? tcgcsvGroupId;
   final Map<String, Decimal> tcgplayerPrices;
   final bool isSealed;
   final String? sealedKind;
   final String source;
 }
 
-/// Trustworthy multi-source Pokémon Card & Sealed Product pricing engine with
-/// 12-hour SQLite caching + daily historical price snapshot persistence:
-/// 1. TCGdex v2 (`api.tcgdex.net/v2/en/cards`) — zero-config, fast (~200ms),
-///    searches by name ("Umbreon & Darkrai GX") AND number ("SM241"), returns
-///    live TCGplayer USD market prices + exact `tcgplayerId`!
-/// 2. JustTCG API (`api.justtcg.com/v1/cards` & `/v1/sealed`) — optional free
-///    key for exact raw conditions (NM/LP/MP/HP/DMG), sealed products (PC ETBs,
-///    Booster Boxes), and historical price series!
-/// 3. PokemonPriceTracker API (`pokemonpricetracker.com/api/v2/cards` &
-///    `/api/v2/sealed-products`) — optional free key for graded PSA/BGS/CGC/SGC
-///    slab values and sealed products!
+class _TcgCsvGroup {
+  const _TcgCsvGroup(this.groupId, this.name, this.publishedOn);
+  final int groupId;
+  final String name;
+  final String publishedOn;
+}
+
+/// Trustworthy zero-config + optional-key Pokémon Card & Sealed pricing engine:
+/// 1. TCGdex v2 (`api.tcgdex.net/v2/en/cards`) — fast card search by name or #
+///    ("Umbreon & Darkrai GX", "SM241") with live TCGplayer USD market prices
+/// 2. TCGCSV (`tcgcsv.com/tcgplayer/3/...`) — ZERO-CONFIG daily TCGplayer mirror
+///    of ALL 222+ Pokémon sets (including "ME: Ascended Heroes", "Prismatic Evolutions",
+///    "151", PC ETBs, Booster Boxes, Booster Bundles, Cases, & cards with official
+///    TCGplayer photos and market prices!)
+/// 3. Optional JustTCG (raw NM–DMG condition pricing + history) &
+///    PokemonPriceTracker (PSA/CGC/BGS/SGC graded slab pricing).
 class PokemonCardService {
   PokemonCardService({
     http.Client? client,
@@ -164,6 +194,9 @@ class PokemonCardService {
   final String? priceTrackerApiKey;
 
   static const Duration cacheTtl = Duration(hours: 12);
+
+  // In-memory cache of the 222+ Pokémon sets on tcgcsv.com so repeated searches are instant!
+  static List<_TcgCsvGroup>? _cachedGroups;
 
   static const List<String> rawConditions = [
     'Near Mint',
@@ -208,15 +241,192 @@ class PokemonCardService {
     '1',
   ];
 
-  /// Fast, zero-config card search using TCGdex v2 — matches card names
-  /// ("Umbreon", "Umbreon & Darkrai GX") AND card numbers ("SM241", "215")!
+  /// Fetch (and cache in memory) all Pokémon expansion groups from tcgcsv.com.
+  Future<List<_TcgCsvGroup>> _getTcgCsvGroups() async {
+    if (_cachedGroups != null && _cachedGroups!.isNotEmpty) {
+      return _cachedGroups!;
+    }
+    try {
+      final uri = Uri.https('tcgcsv.com', '/tcgplayer/3/groups');
+      final resp = await _client
+          .get(uri, headers: const {'Accept': 'application/json'})
+          .timeout(const Duration(seconds: 12));
+      if (resp.statusCode != 200) return const [];
+      final json = jsonDecode(resp.body) as Map<String, dynamic>;
+      final list = (json['results'] as List?) ?? const [];
+      final groups = <_TcgCsvGroup>[];
+      for (final g in list) {
+        if (g is! Map<String, dynamic>) continue;
+        final id = g['groupId'];
+        if (id is int) {
+          groups.add(_TcgCsvGroup(
+            id,
+            (g['name'] ?? '').toString(),
+            (g['publishedOn'] ?? '').toString(),
+          ));
+        }
+      }
+      // Newest sets first!
+      groups.sort((a, b) => b.publishedOn.compareTo(a.publishedOn));
+      _cachedGroups = groups;
+      return groups;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Fetch products + live TCGplayer prices for a specific tcgcsv Pokémon set group.
+  Future<List<PokemonCardSearchHit>> _fetchTcgCsvGroupItems(
+    _TcgCsvGroup group, {
+    required bool sealedOnly,
+    required List<String> filterTokens,
+  }) async {
+    try {
+      final prodUri =
+          Uri.https('tcgcsv.com', '/tcgplayer/3/${group.groupId}/products');
+      final priceUri =
+          Uri.https('tcgcsv.com', '/tcgplayer/3/${group.groupId}/prices');
+      final responses = await Future.wait([
+        _client.get(prodUri).timeout(const Duration(seconds: 12)),
+        _client.get(priceUri).timeout(const Duration(seconds: 12)),
+      ]);
+      if (responses[0].statusCode != 200) return const [];
+
+      final prodJson = jsonDecode(responses[0].body) as Map<String, dynamic>;
+      final products = (prodJson['results'] as List?) ?? const [];
+
+      // Map productId -> {subTypeName -> marketPrice}
+      final pricesByPid = <int, Map<String, Decimal>>{};
+      if (responses[1].statusCode == 200) {
+        final priceJson = jsonDecode(responses[1].body) as Map<String, dynamic>;
+        final priceRows = (priceJson['results'] as List?) ?? const [];
+        for (final r in priceRows) {
+          if (r is! Map<String, dynamic>) continue;
+          final pid = r['productId'];
+          if (pid is! int) continue;
+          final rawP = r['marketPrice'] ?? r['midPrice'] ?? r['lowPrice'];
+          if (rawP == null) continue;
+          final d = DecimalUtils.tryParse(rawP.toString());
+          if (d != null && d > Decimal.zero) {
+            final sub = (r['subTypeName'] ?? 'Normal').toString();
+            pricesByPid.putIfAbsent(pid, () => {})[sub] =
+                DecimalUtils.quantize(d, 2);
+          }
+        }
+      }
+
+      const sealedKeywords = [
+        'elite trainer',
+        'booster box',
+        'booster bundle',
+        'booster pack',
+        'collection',
+        'tin',
+        'blister',
+        'case',
+        'build & battle',
+        'box',
+        'bundle',
+        'chest',
+      ];
+
+      String inferSealedKind(String nLower) {
+        if (nLower.contains('pokemon center') && nLower.contains('elite trainer')) {
+          return 'PC ETB';
+        }
+        if (nLower.contains('elite trainer')) return 'Elite Trainer Box (ETB)';
+        if (nLower.contains('case')) return 'Case';
+        if (nLower.contains('booster box')) return 'Booster Box';
+        if (nLower.contains('booster bundle')) return 'Booster Bundle';
+        if (nLower.contains('tin')) return 'Tin';
+        if (nLower.contains('blister') || nLower.contains('booster pack')) {
+          return 'Blister / Pack';
+        }
+        if (nLower.contains('collection')) return 'Collection Box';
+        return 'Other Sealed';
+      }
+
+      final hits = <PokemonCardSearchHit>[];
+      for (final item in products) {
+        if (item is! Map<String, dynamic>) continue;
+        final pid = item['productId'];
+        if (pid is! int) continue;
+        final name = (item['name'] ?? '').toString();
+        final nLower = name.toLowerCase();
+        // Skip digital PTCGL code cards!
+        if (nLower.contains('code card')) continue;
+
+        final extData = (item['extendedData'] as List?) ?? const [];
+        String cardNum = '';
+        for (final ed in extData) {
+          if (ed is Map<String, dynamic> &&
+              (ed['name'] ?? '').toString().toLowerCase() == 'number') {
+            cardNum = (ed['value'] ?? '').toString().split('/').first.trim();
+          }
+        }
+
+        final looksSealed = cardNum.isEmpty &&
+            sealedKeywords.any((kw) => nLower.contains(kw));
+        if (sealedOnly && !looksSealed) continue;
+        if (!sealedOnly && looksSealed) continue;
+
+        final hay = '$nLower ${group.name.toLowerCase()} ${cardNum.toLowerCase()}';
+        if (filterTokens.isNotEmpty &&
+            !filterTokens.every((t) => hay.contains(t))) {
+          continue;
+        }
+
+        final pMap = pricesByPid[pid] ?? const <String, Decimal>{};
+        final img = item['imageUrl']?.toString() ??
+            'https://tcgplayer-cdn.tcgplayer.com/product/${pid}_in_400x400.jpg';
+
+        hits.add(PokemonCardSearchHit(
+          cardId: 'tcgcsv-$pid',
+          name: name,
+          setName: group.name,
+          number: cardNum,
+          imageUrl: img,
+          tcgplayerId: '$pid',
+          tcgcsvGroupId: group.groupId,
+          tcgplayerPrices: sealedOnly
+              ? {
+                  if (pMap.isNotEmpty) 'sealed': pMap.values.first,
+                }
+              : pMap,
+          isSealed: sealedOnly,
+          sealedKind: sealedOnly ? inferSealedKind(nLower) : null,
+          source: 'tcgcsv_tcgplayer',
+        ));
+      }
+      return hits;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Expands common collector shorthand ("pc etb" -> "pokemon center elite trainer",
+  /// "etb" -> "elite trainer", "bb" -> "booster box") for matching!
+  static List<String> _expandCollectorTokens(String query) {
+    var expanded = query.toLowerCase().trim();
+    expanded = expanded
+        .replaceAll(RegExp(r'\bpc\s+etb\b'), 'pokemon center elite trainer')
+        .replaceAll(RegExp(r'\bpc\b'), 'pokemon center')
+        .replaceAll(RegExp(r'\betbs?\b'), 'elite trainer')
+        .replaceAll(RegExp(r'\bbb\b'), 'booster box');
+    return expanded
+        .split(RegExp(r'[\s,/]+'))
+        .where((t) => t.isNotEmpty && t != '&' && t != '-')
+        .toList();
+  }
+
+  /// Fast, zero-config card search combining **TCGdex v2** (name + number like `SM241`)
+  /// AND **TCGCSV** (when query mentions a set name like `"Ascended"` → *ME: Ascended Heroes*!).
   Future<List<PokemonCardSearchHit>> searchCards(String query) async {
     final q = query.trim();
     if (q.isEmpty) return const [];
 
     final hitsById = <String, PokemonCardSearchHit>{};
     final tokens = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
-    // Detect number-like token (e.g. SM241, SWSH241, 215, 215/203, TG22, GG70)
     String? numberToken;
     for (final tok in tokens) {
       final cleaned = tok.replaceAll('#', '').split('/').first;
@@ -242,27 +452,61 @@ class PokemonCardService {
           final name = (raw['name'] ?? '').toString();
           final localId = (raw['localId'] ?? '').toString();
           final imgBase = raw['image']?.toString();
-          final setPrefix = id.contains('-') ? id.split('-').first.toUpperCase() : '';
+          final setPrefix =
+              id.contains('-') ? id.split('-').first : '';
+          // Fallback to images.pokemontcg.io when TCGdex omits image (fixes SM241!)
+          final resolvedImg = (imgBase != null && imgBase.isNotEmpty)
+              ? '$imgBase/low.png'
+              : (setPrefix.isNotEmpty && localId.isNotEmpty
+                  ? 'https://images.pokemontcg.io/$setPrefix/$localId.png'
+                  : null);
           hitsById[id] = PokemonCardSearchHit(
             cardId: id,
             name: name,
-            setName: setPrefix,
+            setName: setPrefix.toUpperCase(),
             number: localId,
-            imageUrl: imgBase != null && imgBase.isNotEmpty
-                ? '$imgBase/low.png'
-                : null,
+            imageUrl: resolvedImg,
             source: 'tcgdex',
           );
         }
-      } catch (_) {
-        // Non-fatal; other query paths may still return hits
+      } catch (_) {}
+    }
+
+    // Also check if query matches any Pokémon Set name on tcgcsv.com (e.g. "Ascended")!
+    Future<void> queryMatchingSetCards() async {
+      final groups = await _getTcgCsvGroups();
+      final qTokens = _expandCollectorTokens(q);
+      final matchingGroups = groups
+          .where((g) {
+            final gn = g.name.toLowerCase();
+            return qTokens.any((t) => t.length >= 4 && gn.contains(t));
+          })
+          .take(2)
+          .toList();
+      for (final g in matchingGroups) {
+        final remaining = qTokens
+            .where((t) => !g.name.toLowerCase().contains(t))
+            .toList();
+        final setHits = await _fetchTcgCsvGroupItems(
+          g,
+          sealedOnly: false,
+          filterTokens: remaining,
+        );
+        // Sort most valuable cards first when browsing a whole set like "Ascended"!
+        setHits.sort((a, b) {
+          final pa = a.tcgplayerPrices.values.firstOrNull ?? Decimal.zero;
+          final pb = b.tcgplayerPrices.values.firstOrNull ?? Decimal.zero;
+          return pb.compareTo(pa);
+        });
+        for (final h in setHits.take(20)) {
+          hitsById.putIfAbsent(h.cardId, () => h);
+        }
       }
     }
 
-    final futures = <Future<void>>[
+    await Future.wait([
       queryTcgDex({'name': q}),
       if (numberToken != null) queryTcgDex({'localId': numberToken}),
-      // If user typed "Umbreon SM241", also search the non-number name portion
       if (numberToken != null && tokens.length > 1)
         queryTcgDex({
           'name': tokens
@@ -271,24 +515,26 @@ class PokemonCardService {
                   numberToken!.toLowerCase())
               .join(' '),
         }),
-    ];
-    await Future.wait(futures);
+      queryMatchingSetCards(),
+    ]);
 
     final qLower = q.toLowerCase();
     final sorted = hitsById.values.toList()
       ..sort((a, b) {
         int score(PokemonCardSearchHit h) {
           var s = 0;
-          final hay = '${h.name} ${h.number} ${h.cardId}'.toLowerCase();
+          final hay = '${h.name} ${h.setName} ${h.number} ${h.cardId}'.toLowerCase();
           if (numberToken != null &&
               h.number.toLowerCase() == numberToken.toLowerCase()) {
-            s += 100;
+            s += 120;
           }
           if (h.name.toLowerCase() == qLower) s += 80;
           if (h.name.toLowerCase().contains(qLower)) s += 50;
+          if (h.setName.toLowerCase().contains(qLower)) s += 45;
           for (final tok in tokens) {
             if (hay.contains(tok.toLowerCase().replaceAll('#', ''))) s += 15;
           }
+          if (h.tcgplayerPrices.isNotEmpty) s += 10;
           if (h.imageUrl != null) s += 5;
           return s;
         }
@@ -299,9 +545,13 @@ class PokemonCardService {
     return sorted.take(25).toList();
   }
 
-  /// Fetch full card detail + live TCGplayer USD market prices & productId from TCGdex v2.
+  /// Fetch full card detail + live TCGplayer USD market prices, productId & photo from TCGdex v2.
   Future<PokemonCardSearchHit?> fetchTcgDexCardDetail(String cardId) async {
-    if (cardId.isEmpty || cardId.startsWith('custom-')) return null;
+    if (cardId.isEmpty ||
+        cardId.startsWith('custom-') ||
+        cardId.startsWith('tcgcsv-')) {
+      return null;
+    }
     try {
       final uri = Uri.https('api.tcgdex.net', '/v2/en/cards/$cardId');
       final resp = await _client
@@ -313,6 +563,7 @@ class PokemonCardService {
       final localId = (raw['localId'] ?? '').toString();
       final setObj = raw['set'] as Map<String, dynamic>?;
       final setName = (setObj?['name'] ?? '').toString();
+      final setId = (setObj?['id'] ?? '').toString();
       final imgBase = raw['image']?.toString();
 
       final prices = <String, Decimal>{};
@@ -336,7 +587,6 @@ class PokemonCardService {
         }
       }
 
-      // Check top-level pricing AND variants_detailed[].pricing.tcgplayer
       final topPricing = raw['pricing'] as Map<String, dynamic>?;
       extractTcgPlayerBlock(topPricing?['tcgplayer']);
 
@@ -351,13 +601,21 @@ class PokemonCardService {
         extractTcgPlayerBlock(pr?['tcgplayer']);
       }
 
+      // Guaranteed crisp photo: TCGdex -> TCGplayer CDN -> images.pokemontcg.io!
+      final resolvedImg = (imgBase != null && imgBase.isNotEmpty)
+          ? '$imgBase/low.png'
+          : (tcgplayerId != null && tcgplayerId!.isNotEmpty
+              ? 'https://tcgplayer-cdn.tcgplayer.com/product/${tcgplayerId}_in_400x400.jpg'
+              : (setId.isNotEmpty && localId.isNotEmpty
+                  ? 'https://images.pokemontcg.io/$setId/$localId.png'
+                  : null));
+
       return PokemonCardSearchHit(
         cardId: cardId,
         name: name,
         setName: setName,
         number: localId,
-        imageUrl:
-            imgBase != null && imgBase.isNotEmpty ? '$imgBase/low.png' : null,
+        imageUrl: resolvedImg,
         tcgplayerId: tcgplayerId,
         tcgplayerPrices: prices,
         source: 'tcgdex_tcgplayer',
@@ -367,14 +625,68 @@ class PokemonCardService {
     }
   }
 
-  /// Search Sealed Pokémon products (PC ETBs, ETBs, Booster Boxes, Bundles, etc.)
-  /// via JustTCG (`/v1/sealed`) and/or PokemonPriceTracker (`/api/v2/sealed-products`).
+  /// ZERO-CONFIG Sealed Product Search (PC ETBs, ETBs, Booster Boxes, Bundles, Cases)
+  /// using **TCGCSV (`tcgcsv.com/tcgplayer/3/...`)** + optional JustTCG / PokemonPriceTracker!
   Future<List<PokemonCardSearchHit>> searchSealed(String query) async {
     final q = query.trim();
     if (q.isEmpty) return const [];
     final hits = <PokemonCardSearchHit>[];
+    final tokens = _expandCollectorTokens(q);
 
-    // 1. JustTCG sealed products endpoint (if key configured)
+    // 1. ZERO-CONFIG TCGplayer mirror via tcgcsv.com!
+    final groups = await _getTcgCsvGroups();
+    if (groups.isNotEmpty) {
+      // Find groups matching any non-generic set word in the query (e.g. "ascended", "prismatic", "151")
+      const genericWords = {
+        'pokemon',
+        'center',
+        'elite',
+        'trainer',
+        'box',
+        'booster',
+        'bundle',
+        'case',
+        'tin',
+        'pack',
+        'blister',
+        'collection',
+        'sealed',
+        'exclusive',
+      };
+      final setTokens =
+          tokens.where((t) => !genericWords.contains(t) && t.length >= 2).toList();
+
+      List<_TcgCsvGroup> candidateGroups;
+      if (setTokens.isNotEmpty) {
+        candidateGroups = groups.where((g) {
+          final gn = g.name.toLowerCase();
+          return setTokens.every((t) => gn.contains(t));
+        }).toList();
+        if (candidateGroups.isEmpty) {
+          candidateGroups = groups.where((g) {
+            final gn = g.name.toLowerCase();
+            return setTokens.any((t) => gn.contains(t));
+          }).toList();
+        }
+        candidateGroups = candidateGroups.take(4).toList();
+      } else {
+        // User searched generic "pc etb" or "booster box" -> scan 10 newest sets!
+        candidateGroups = groups.take(10).toList();
+      }
+
+      final perGroupResults = await Future.wait(
+        candidateGroups.map((g) => _fetchTcgCsvGroupItems(
+              g,
+              sealedOnly: true,
+              filterTokens: tokens,
+            )),
+      );
+      for (final list in perGroupResults) {
+        hits.addAll(list);
+      }
+    }
+
+    // 2. Optional JustTCG sealed products endpoint (if key configured)
     if (justTcgApiKey != null && justTcgApiKey!.isNotEmpty) {
       try {
         final uri = Uri.https('api.justtcg.com', '/v1/sealed', {
@@ -417,7 +729,7 @@ class PokemonCardService {
       } catch (_) {}
     }
 
-    // 2. PokemonPriceTracker sealed products endpoint (if key configured)
+    // 3. Optional PokemonPriceTracker sealed endpoint (if key configured)
     if (priceTrackerApiKey != null && priceTrackerApiKey!.isNotEmpty) {
       try {
         final uri = Uri.https(
@@ -431,8 +743,9 @@ class PokemonCardService {
         }).timeout(const Duration(seconds: 10));
         if (resp.statusCode == 200) {
           final json = jsonDecode(resp.body) as Map<String, dynamic>;
-          final list =
-              (json['data'] as List?) ?? (json['products'] as List?) ?? const [];
+          final list = (json['data'] as List?) ??
+              (json['products'] as List?) ??
+              const [];
           for (final item in list.take(15)) {
             if (item is! Map<String, dynamic>) continue;
             final id = (item['id'] ?? item['tcgplayerId'] ?? '').toString();
@@ -460,14 +773,40 @@ class PokemonCardService {
       } catch (_) {}
     }
 
-    return hits;
+    // Sort priced items first, deduplicating by tcgplayerId or name
+    final dedup = <String, PokemonCardSearchHit>{};
+    for (final h in hits) {
+      final k = (h.tcgplayerId != null && h.tcgplayerId!.isNotEmpty)
+          ? 'pid:${h.tcgplayerId}'
+          : 'name:${h.name.toLowerCase()}';
+      dedup.putIfAbsent(k, () => h);
+    }
+    final out = dedup.values.toList()
+      ..sort((a, b) {
+        final pa = a.tcgplayerPrices.values.firstOrNull ?? Decimal.zero;
+        final pb = b.tcgplayerPrices.values.firstOrNull ?? Decimal.zero;
+        return pb.compareTo(pa);
+      });
+    return out.take(25).toList();
   }
 
-  /// Fetch latest market price (USD) + optional historical points for a specific
-  /// card or sealed product using the best configured API source.
+  /// Fetch live market price (USD) for a card or sealed product.
   Future<({Decimal price, String source, Map<String, Decimal> history})?>
       fetchCardValuation(PokemonCardMeta meta) async {
-    // 1. Sealed product -> JustTCG /v1/sealed or PokemonPriceTracker /api/v2/sealed-products
+    // 1. Direct TCGCSV lookup when groupId + tcgplayerId are known (works for BOTH sealed & cards!)
+    if (meta.tcgcsvGroupId != null &&
+        meta.tcgplayerId != null &&
+        meta.tcgplayerId!.isNotEmpty &&
+        !meta.isGraded) {
+      final tcgcsvVal = await _fetchFromTcgCsvPrice(
+        meta.tcgcsvGroupId!,
+        int.tryParse(meta.tcgplayerId!) ?? -1,
+        meta.printing,
+      );
+      if (tcgcsvVal != null) return tcgcsvVal;
+    }
+
+    // 2. Sealed product fallback via searchSealed
     if (meta.isSealed) {
       final sealedHits = await searchSealed(meta.cardName);
       for (final h in sealedHits) {
@@ -483,7 +822,7 @@ class PokemonCardService {
       return null;
     }
 
-    // 2. Graded slab -> PokemonPriceTracker API (if key provided)
+    // 3. Graded slab -> PokemonPriceTracker API (if key provided)
     if (meta.isGraded &&
         priceTrackerApiKey != null &&
         priceTrackerApiKey!.isNotEmpty) {
@@ -491,7 +830,7 @@ class PokemonCardService {
       if (graded != null) return graded;
     }
 
-    // 3. Raw card with specific condition -> JustTCG API (if key provided)
+    // 4. Raw card with specific condition -> JustTCG API (if key provided)
     if (!meta.isGraded &&
         justTcgApiKey != null &&
         justTcgApiKey!.isNotEmpty) {
@@ -499,11 +838,11 @@ class PokemonCardService {
       if (jtcg != null) return jtcg;
     }
 
-    // 4. Zero-config default: TCGdex v2 (live TCGplayer USD market prices!)
+    // 5. Zero-config default: TCGdex v2 (live TCGplayer USD market prices!)
     final detail = await fetchTcgDexCardDetail(meta.cardId);
     if (detail != null && detail.tcgplayerPrices.isNotEmpty) {
-      final chosen =
-          detail.tcgplayerPrices[meta.printing] ?? detail.tcgplayerPrices.values.first;
+      final chosen = detail.tcgplayerPrices[meta.printing] ??
+          detail.tcgplayerPrices.values.first;
       return (
         price: chosen,
         source: 'tcgdex_tcgplayer',
@@ -512,6 +851,46 @@ class PokemonCardService {
     }
 
     return null;
+  }
+
+  Future<({Decimal price, String source, Map<String, Decimal> history})?>
+      _fetchFromTcgCsvPrice(
+          int groupId, int productId, String printing) async {
+    if (productId <= 0) return null;
+    try {
+      final uri = Uri.https('tcgcsv.com', '/tcgplayer/3/$groupId/prices');
+      final resp = await _client.get(uri).timeout(const Duration(seconds: 10));
+      if (resp.statusCode != 200) return null;
+      final json = jsonDecode(resp.body) as Map<String, dynamic>;
+      final rows = (json['results'] as List?) ?? const [];
+      Decimal? fallback;
+      for (final r in rows) {
+        if (r is! Map<String, dynamic> || r['productId'] != productId) continue;
+        final rawP = r['marketPrice'] ?? r['midPrice'] ?? r['lowPrice'];
+        if (rawP == null) continue;
+        final d = DecimalUtils.tryParse(rawP.toString());
+        if (d == null || d <= Decimal.zero) continue;
+        final sub = (r['subTypeName'] ?? '').toString().toLowerCase();
+        fallback ??= DecimalUtils.quantize(d, 2);
+        if (sub.contains(printing.toLowerCase().replaceAll('holofoil', 'holo'))) {
+          return (
+            price: DecimalUtils.quantize(d, 2),
+            source: 'tcgcsv_tcgplayer',
+            history: const <String, Decimal>{},
+          );
+        }
+      }
+      if (fallback != null) {
+        return (
+          price: fallback,
+          source: 'tcgcsv_tcgplayer',
+          history: const <String, Decimal>{},
+        );
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<({Decimal price, String source, Map<String, Decimal> history})?>

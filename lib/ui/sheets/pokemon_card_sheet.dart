@@ -179,6 +179,7 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
         number: hit.number,
         imageUrl: hit.imageUrl,
         tcgplayerId: hit.tcgplayerId,
+        tcgcsvGroupId: hit.tcgcsvGroupId,
         printing: _printing,
         condition: _isSealedMode ? _sealedCondition : _condition,
         isGraded: !_isSealedMode && _isGraded,
@@ -246,6 +247,7 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
         number: hit.number,
         imageUrl: hit.imageUrl,
         tcgplayerId: hit.tcgplayerId,
+        tcgcsvGroupId: hit.tcgcsvGroupId,
         printing: _isSealedMode ? 'sealed' : _printing,
         condition: _isSealedMode ? _sealedCondition : _condition,
         isGraded: !_isSealedMode && _isGraded,
@@ -277,6 +279,12 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                 sectorWeightsJson: Value(meta.toJsonString()),
               ),
             );
+      } else {
+        await (db.update(db.assets)..where((t) => t.id.equals(assetId))).write(
+          AssetsCompanion(
+            sectorWeightsJson: Value(meta.toJsonString()),
+          ),
+        );
       }
 
       final now = DateTime.now();
@@ -586,8 +594,8 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                     const SizedBox(height: 4),
                     Text(
                       _isSealedMode
-                          ? 'No API results (add a free JustTCG or PokemonPriceTracker key in Advanced Settings for live sealed lookup, or tap "Enter Sealed Product Manually" above).'
-                          : 'No matching cards found. Try a shorter query (e.g. "Umbreon" or "SM241") or tap "Enter Card Manually" above.',
+                          ? 'No matching sealed products found. Try "Ascended pc etb", "Prismatic etb", "151", or tap "Enter Sealed Product Manually" above.'
+                          : 'No matching cards found. Try a shorter query (e.g. "Umbreon", "SM241", "Ascended") or tap "Enter Card Manually" above.',
                       style:
                           TextStyle(fontSize: 12, color: pColors.textMuted),
                     ),

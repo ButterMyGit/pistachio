@@ -18,6 +18,7 @@ import 'package:pistachio/theme/cashew_icons.dart';
 import 'package:pistachio/theme/cashew_theme.dart';
 import 'package:pistachio/ui/sheets/account_editor_sheet.dart';
 import 'package:pistachio/ui/sheets/pokemon_card_sheet.dart';
+import 'package:pistachio/ui/sheets/price_history_editor_sheet.dart';
 import 'package:pistachio/ui/sheets/quick_entry_sheet.dart';
 import 'package:pistachio/ui/widgets/cashew_cards.dart';
 import 'package:pistachio/ui/widgets/chart_helpers.dart';
@@ -631,6 +632,7 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
               final cls = AssetClass.fromDb(h.asset.assetClass);
               final isMetal = cls == AssetClass.preciousMetal;
               final pkmMeta = PokemonCardMeta.tryParse(h.asset.sectorWeightsJson);
+              final pkmImg = pkmMeta?.resolvedImageUrl;
               final assignedCatIds = holdingCats
                   .where((hc) =>
                       hc.accountId == widget.accountId &&
@@ -654,11 +656,11 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                     children: [
                       Row(
                         children: [
-                          if (pkmMeta?.imageUrl != null)
+                          if (pkmImg != null)
                             ClipRRect(
                               borderRadius: BorderRadius.circular(8),
                               child: Image.network(
-                                pkmMeta!.imageUrl!,
+                                pkmImg,
                                 width: 38,
                                 height: 52,
                                 fit: BoxFit.cover,
@@ -676,19 +678,45 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  pkmMeta != null
-                                      ? pkmMeta.shortTitle
-                                      : h.asset.symbol,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 16),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        pkmMeta != null
+                                            ? pkmMeta.shortTitle
+                                            : h.asset.symbol,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 16),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    if (pkmMeta != null) ...[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: color.withValues(alpha: 0.16),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          '×${DecimalUtils.formatQuantity(h.quantity, maxDecimals: 2, privacyMode: settings.privacyMode)}',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: color,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
                                 Text(
                                   pkmMeta != null
-                                      ? '${pkmMeta.setName} · ${pkmMeta.variantLabel}'
+                                      ? '${pkmMeta.setName.isNotEmpty ? '${pkmMeta.setName} · ' : ''}${pkmMeta.variantLabel}'
                                       : '${DecimalUtils.formatQuantity(h.quantity, privacyMode: settings.privacyMode)} ${isMetal ? 'fine oz t' : 'units'} · Avg ${DecimalUtils.formatCurrency(h.averageCostNative, h.asset.currency, privacyMode: settings.privacyMode)}',
                                   style: TextStyle(
                                       fontSize: 12, color: pColors.textMuted),
@@ -829,9 +857,16 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
     final pColors = PistachioColors.of(context);
     final cs = Theme.of(context).colorScheme;
     final pkmMeta = PokemonCardMeta.tryParse(h.asset.sectorWeightsJson);
+    final pkmImg = pkmMeta?.resolvedImageUrl;
     final showFxImpact =
         h.asset.currency.toUpperCase() != settings.baseCurrency.toUpperCase() ||
             h.fxImpactBase != Decimal.zero;
+    DateTime earliestLotDate = DateTime.now().subtract(const Duration(days: 30));
+    if (h.openLots.isNotEmpty) {
+      earliestLotDate = h.openLots
+          .map((l) => l.acquiredAt)
+          .reduce((a, b) => a.isBefore(b) ? a : b);
+    }
 
     showModalBottomSheet<void>(
       context: context,
@@ -863,11 +898,11 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    if (pkmMeta?.imageUrl != null) ...[
+                    if (pkmImg != null) ...[
                       ClipRRect(
                         borderRadius: BorderRadius.circular(8),
                         child: Image.network(
-                          pkmMeta!.imageUrl!,
+                          pkmImg,
                           width: 48,
                           height: 66,
                           fit: BoxFit.cover,
@@ -905,59 +940,78 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                 ),
                 const SizedBox(height: 12),
 
-                // Quick Position Actions (Buy / Sell / Dividend)
-                Row(
+                // Quick Position Actions (Buy / Sell / Price Curve / Qty)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    Expanded(
-                      child: FilledButton.tonalIcon(
+                    FilledButton.tonalIcon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        showQuickEntrySheet(
+                          context,
+                          initialAccountId: widget.accountId,
+                          initialType: ActivityType.buy,
+                          initialAsset: h.asset,
+                        );
+                      },
+                      icon: const Icon(Icons.add_rounded, size: 17),
+                      label: const Text('Buy'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        showQuickEntrySheet(
+                          context,
+                          initialAccountId: widget.accountId,
+                          initialType: ActivityType.sell,
+                          initialAsset: h.asset,
+                        );
+                      },
+                      icon: const Icon(Icons.sell_outlined, size: 17),
+                      label: const Text('Sell'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        showPriceHistoryEditorSheet(
+                          context,
+                          asset: h.asset,
+                          displayTitle: pkmMeta != null
+                              ? pkmMeta.shortTitle
+                              : '${h.asset.symbol} · ${h.asset.name}',
+                          startDate: earliestLotDate,
+                          startPrice: h.averageCostNative.toDouble(),
+                          currentPrice: h.marketPriceNative.toDouble(),
+                        );
+                      },
+                      icon: const Icon(Icons.show_chart_rounded, size: 17),
+                      label: const Text('Edit Price History'),
+                    ),
+                    if (pkmMeta != null)
+                      FilledButton.tonalIcon(
                         onPressed: () {
                           Navigator.pop(ctx);
-                          showQuickEntrySheet(
-                            context,
-                            initialAccountId: widget.accountId,
-                            initialType: ActivityType.buy,
-                            initialAsset: h.asset,
-                          );
+                          _showAdjustCollectibleQtyDialog(h, pkmMeta);
                         },
-                        icon: const Icon(Icons.add_rounded, size: 18),
-                        label: const Text('Buy'),
+                        icon: const Icon(Icons.exposure_rounded, size: 17),
+                        label: const Text('Update Qty'),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton.tonalIcon(
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          showQuickEntrySheet(
-                            context,
-                            initialAccountId: widget.accountId,
-                            initialType: ActivityType.sell,
-                            initialAsset: h.asset,
-                          );
-                        },
-                        icon: const Icon(Icons.sell_outlined, size: 18),
-                        label: const Text('Sell'),
-                      ),
-                    ),
                     if (AssetClass.fromDb(h.asset.assetClass) ==
-                        AssetClass.equity) ...[
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: FilledButton.tonalIcon(
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            showQuickEntrySheet(
-                              context,
-                              initialAccountId: widget.accountId,
-                              initialType: ActivityType.dividend,
-                              initialAsset: h.asset,
-                            );
-                          },
-                          icon: const Icon(Icons.payments_outlined, size: 18),
-                          label: const Text('Div'),
-                        ),
+                        AssetClass.equity)
+                      FilledButton.tonalIcon(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          showQuickEntrySheet(
+                            context,
+                            initialAccountId: widget.accountId,
+                            initialType: ActivityType.dividend,
+                            initialAsset: h.asset,
+                          );
+                        },
+                        icon: const Icon(Icons.payments_outlined, size: 17),
+                        label: const Text('Div'),
                       ),
-                    ],
                   ],
                 ),
                 const SizedBox(height: 14),
@@ -967,6 +1021,12 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                   padding: const EdgeInsets.all(14),
                   child: Column(
                     children: [
+                      _DetailRow(
+                        label: 'Quantity',
+                        value:
+                            '${DecimalUtils.formatQuantity(h.quantity, privacyMode: settings.privacyMode)} ${pkmMeta != null ? (pkmMeta.isSealed ? 'sealed' : 'card${h.quantity == Decimal.one ? '' : 's'}') : (AssetClass.fromDb(h.asset.assetClass) == AssetClass.preciousMetal ? 'fine oz t' : 'units')}',
+                      ),
+                      const Divider(height: 16),
                       _DetailRow(
                         label: 'Market Value',
                         value: DecimalUtils.formatCurrency(
@@ -1202,6 +1262,147 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
         },
       ),
     );
+  }
+
+  Future<void> _showAdjustCollectibleQtyDialog(
+    HoldingPosition h,
+    PokemonCardMeta meta,
+  ) async {
+    final qtyCtrl =
+        TextEditingController(text: DecimalUtils.toDbString(h.quantity));
+    final unitCostCtrl = TextEditingController(
+      text: DecimalUtils.toDbString(
+        h.averageCostNative > Decimal.zero
+            ? h.averageCostNative
+            : h.marketPriceNative,
+      ),
+    );
+    final res = await showDialog<({Decimal targetQty, Decimal unitPrice})>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Update Quantity · ${meta.shortTitle}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Current quantity: ${DecimalUtils.formatQuantity(h.quantity)}',
+              style: const TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: qtyCtrl,
+              autofocus: true,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'New Quantity'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: unitCostCtrl,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'Price Paid / Sold per Item (USD)',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final q = DecimalUtils.tryParse(qtyCtrl.text);
+              final p =
+                  DecimalUtils.tryParse(unitCostCtrl.text) ?? Decimal.zero;
+              if (q != null && q >= Decimal.zero) {
+                Navigator.pop(ctx, (targetQty: q, unitPrice: p));
+              }
+            },
+            child: const Text('Update'),
+          ),
+        ],
+      ),
+    );
+    if (res == null) return;
+    final diff = res.targetQty - h.quantity;
+    if (diff == Decimal.zero) return;
+
+    final db = ref.read(databaseProvider);
+    const uuid = Uuid();
+    final now = DateTime.now();
+    if (diff > Decimal.zero) {
+      final totalCost = DecimalUtils.quantizeCash(diff * res.unitPrice, 'USD');
+      if (totalCost > Decimal.zero) {
+        await db.into(db.activities).insert(
+              ActivitiesCompanion.insert(
+                id: uuid.v4(),
+                accountId: widget.accountId,
+                activityType: ActivityType.deposit.dbValue,
+                timestamp: now.subtract(const Duration(seconds: 1)),
+                cashAmount: Value(DecimalUtils.toDbString(totalCost)),
+                currency: const Value('USD'),
+                source: const Value('pokemon_tracker'),
+                notes: Value('Funding for +${DecimalUtils.formatQuantity(diff)} ${meta.shortTitle}'),
+              ),
+            );
+        await db.into(db.activities).insert(
+              ActivitiesCompanion.insert(
+                id: uuid.v4(),
+                accountId: widget.accountId,
+                assetId: Value(h.asset.id),
+                activityType: ActivityType.buy.dbValue,
+                timestamp: now,
+                quantity: Value(DecimalUtils.toDbString(diff)),
+                unitPrice: Value(DecimalUtils.toDbString(res.unitPrice)),
+                cashAmount: Value(DecimalUtils.toDbString(totalCost)),
+                currency: const Value('USD'),
+                source: const Value('pokemon_tracker'),
+                notes: Value('Quantity updated (${DecimalUtils.formatQuantity(h.quantity)} → ${DecimalUtils.formatQuantity(res.targetQty)})'),
+              ),
+            );
+      } else {
+        await db.into(db.activities).insert(
+              ActivitiesCompanion.insert(
+                id: uuid.v4(),
+                accountId: widget.accountId,
+                assetId: Value(h.asset.id),
+                activityType: ActivityType.transferExternalIn.dbValue,
+                timestamp: now,
+                quantity: Value(DecimalUtils.toDbString(diff)),
+                unitPrice: const Value('0'),
+                cashAmount: const Value('0'),
+                currency: const Value('USD'),
+                source: const Value('pokemon_tracker'),
+                notes: Value('Quantity updated (${DecimalUtils.formatQuantity(h.quantity)} → ${DecimalUtils.formatQuantity(res.targetQty)})'),
+              ),
+            );
+      }
+    } else {
+      final removeQty = diff.abs();
+      await db.into(db.activities).insert(
+            ActivitiesCompanion.insert(
+              id: uuid.v4(),
+              accountId: widget.accountId,
+              assetId: Value(h.asset.id),
+              activityType: ActivityType.transferExternalOut.dbValue,
+              timestamp: now,
+              quantity: Value(DecimalUtils.toDbString(removeQty)),
+              unitPrice: Value(DecimalUtils.toDbString(res.unitPrice)),
+              cashAmount: const Value('0'),
+              currency: const Value('USD'),
+              source: const Value('pokemon_tracker'),
+              notes: Value('Quantity updated (${DecimalUtils.formatQuantity(h.quantity)} → ${DecimalUtils.formatQuantity(res.targetQty)})'),
+            ),
+          );
+    }
+
+    ref.invalidate(netWorthSeriesProvider);
+    ref.invalidate(accountNetWorthSeriesProvider);
+    ref.invalidate(assetComparisonProvider);
   }
 
   String _formatWeightsSummary(String jsonStr) {
