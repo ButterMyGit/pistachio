@@ -7,6 +7,7 @@ import 'package:pistachio/core/accounting_engine.dart';
 import 'package:pistachio/core/money.dart';
 import 'package:pistachio/data/db/app_database.dart';
 import 'package:pistachio/data/models/enums.dart';
+import 'package:pistachio/services/pokemon_card_service.dart';
 import 'package:pistachio/state/app_providers.dart';
 import 'package:pistachio/theme/cashew_icons.dart';
 import 'package:pistachio/theme/cashew_theme.dart';
@@ -338,9 +339,16 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
         final q = _search.trim().toLowerCase();
         final asset = act.assetId != null ? assetMap[act.assetId] : null;
         final acct = accountMap[act.accountId];
+        final pkm = asset != null
+            ? PokemonCardMeta.tryParse(asset.sectorWeightsJson)
+            : null;
         final hay = [
           asset?.symbol ?? '',
           asset?.name ?? '',
+          pkm?.shortTitle ?? '',
+          pkm?.setName ?? '',
+          pkm?.variantLabel ?? '',
+          pkm?.certNumber ?? '',
           acct?.name ?? '',
           ActivityType.fromDb(act.activityType).label,
           act.notes,
@@ -673,12 +681,20 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
                                   final cash =
                                       DecimalUtils.parse(act.cashAmount);
 
+                                  final pkm = asset != null
+                                      ? PokemonCardMeta.tryParse(
+                                          asset.sectorWeightsJson)
+                                      : null;
+                                  final assetLabel =
+                                      pkm?.shortTitle ?? asset?.symbol;
+                                  final pkmThumb = pkm?.resolvedImageUrl;
+
                                   final titleStr =
                                       type == ActivityType.transferInternal &&
                                               counterAcct != null
-                                          ? '${asset != null ? '${asset.symbol} ' : ''}Transfer → ${counterAcct.name}'
-                                          : (asset != null
-                                              ? '${type.label} · ${asset.symbol}${act.isDrip ? ' (DRIP)' : ''}'
+                                          ? '${assetLabel != null ? '$assetLabel ' : ''}Transfer → ${counterAcct.name}'
+                                          : (assetLabel != null
+                                              ? '${type.label} · $assetLabel${act.isDrip ? ' (DRIP)' : ''}'
                                               : type.label);
 
                                   return ListTile(
@@ -686,16 +702,37 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
                                       context,
                                       existingActivity: act,
                                     ),
-                                    leading: CashewIcons.badge(
-                                      asset != null
-                                          ? AssetClass.fromDb(asset.assetClass)
-                                              .defaultIcon
-                                          : 'cash-bill-dollar.png',
-                                      color: acct != null
-                                          ? Color(acct.colorValue)
-                                          : cs.primary,
-                                      size: 40,
-                                    ),
+                                    leading: pkmThumb != null
+                                        ? ClipRRect(
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                            child: Image.network(
+                                              pkmThumb,
+                                              width: 34,
+                                              height: 44,
+                                              fit: BoxFit.contain,
+                                              errorBuilder: (_, __, ___) =>
+                                                  CashewIcons.badge(
+                                                AssetClass
+                                                    .collectible.defaultIcon,
+                                                color: acct != null
+                                                    ? Color(acct.colorValue)
+                                                    : cs.primary,
+                                                size: 40,
+                                              ),
+                                            ),
+                                          )
+                                        : CashewIcons.badge(
+                                            asset != null
+                                                ? AssetClass.fromDb(
+                                                        asset.assetClass)
+                                                    .defaultIcon
+                                                : 'cash-bill-dollar.png',
+                                            color: acct != null
+                                                ? Color(acct.colorValue)
+                                                : cs.primary,
+                                            size: 40,
+                                          ),
                                     title: Text(
                                       titleStr,
                                       style: const TextStyle(
@@ -726,7 +763,7 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
                                               privacyMode: settings.privacyMode,
                                             )
                                           : (qty > Decimal.zero
-                                              ? '${DecimalUtils.formatQuantity(qty, maxDecimals: 6, privacyMode: settings.privacyMode)} ${asset?.symbol ?? ''}'
+                                              ? '${DecimalUtils.formatQuantity(qty, maxDecimals: 6, privacyMode: settings.privacyMode)} ${pkm != null ? 'qty' : (asset?.symbol ?? '')}'
                                               : '—'),
                                       style: TextStyle(
                                         fontWeight: FontWeight.w700,

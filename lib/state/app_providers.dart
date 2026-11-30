@@ -6,6 +6,7 @@ import 'package:pistachio/core/accounting_engine.dart';
 import 'package:pistachio/core/money.dart';
 import 'package:pistachio/core/net_worth_engine.dart';
 import 'package:pistachio/data/db/app_database.dart';
+import 'package:pistachio/data/models/enums.dart';
 import 'package:pistachio/services/corporate_actions_service.dart';
 import 'package:pistachio/services/market_data_service.dart';
 import 'package:pistachio/services/pokemon_card_service.dart';
@@ -471,13 +472,21 @@ final marketRefreshProvider =
 class AssetPerfSeries {
   const AssetPerfSeries({
     required this.symbol,
+    required this.displayLabel,
     required this.name,
+    required this.assetClass,
+    required this.marketValueBase,
     required this.points, // (date, percentChangeFromStart)
     required this.totalReturnPercent,
+    this.imageUrl,
   });
 
   final String symbol;
+  final String displayLabel;
   final String name;
+  final AssetClass assetClass;
+  final double marketValueBase;
+  final String? imageUrl;
   final List<({DateTime date, double pct})> points;
   final double totalReturnPercent;
 }
@@ -493,27 +502,74 @@ final assetComparisonProvider =
   final range = ref.watch(compareRangeProvider);
   final quotes = ref.watch(quotesMapProvider);
 
-  // Deduplicate held assets by symbol (and keep earliest lot date + avg cost
-  // so collectibles / Pokémon cards & sealed items also compare cleanly!)
-  final heldBySym = <String, ({String label, String name, DateTime? acqDate, double avgCost})>{};
+  // Deduplicate held assets by canonical symbol (aggregating market value across
+  // accounts and keeping earliest lot date + avg cost so collectibles / Pokémon
+  // cards & sealed items also compare cleanly without name collisions!).
+  final heldBySym = <String, ({
+    String baseLabel,
+    String variantHint,
+    String name,
+    AssetClass assetClass,
+    String? imageUrl,
+    double marketValueBase,
+    DateTime? acqDate,
+    double avgCost,
+  })>{};
   for (final h in portfolio.holdings) {
     final sym = h.asset.symbol.toUpperCase();
+    final cls = AssetClass.fromDb(h.asset.assetClass);
     final pkm = PokemonCardMeta.tryParse(h.asset.sectorWeightsJson);
-    final displayKey = pkm != null ? pkm.shortTitle : sym;
+    final baseLabel = pkm != null ? pkm.shortTitle : sym;
+    final variantHint = pkm != null
+        ? (pkm.isGraded && pkm.grader != null && pkm.grade != null
+            ? '${pkm.grader} ${pkm.grade}'
+            : pkm.isSealed
+                ? (pkm.sealedKind ?? 'Sealed')
+                : pkm.condition)
+        : '';
     DateTime? earliest;
     for (final lot in h.openLots) {
       if (earliest == null || lot.acquiredAt.isBefore(earliest)) {
         earliest = lot.acquiredAt;
       }
     }
-    heldBySym[sym] = (
-      label: displayKey,
-      name: pkm != null ? '${pkm.setName} · ${pkm.variantLabel}' : h.asset.name,
-      acqDate: earliest,
-      avgCost: h.averageCostNative.toDouble(),
-    );
+    final prev = heldBySym[sym];
+    if (prev == null) {
+      heldBySym[sym] = (
+        baseLabel: baseLabel,
+        variantHint: variantHint,
+        name: pkm != null ? '${pkm.setName} · ${pkm.variantLabel}' : h.asset.name,
+        assetClass: cls,
+        imageUrl: pkm?.resolvedImageUrl,
+        marketValueBase: h.marketValueBase.toDouble(),
+        acqDate: earliest,
+        avgCost: h.averageCostNative.toDouble(),
+      );
+    } else {
+      final mergedEarliest = (earliest != null &&
+              (prev.acqDate == null || earliest.isBefore(prev.acqDate!)))
+          ? earliest
+          : prev.acqDate;
+      heldBySym[sym] = (
+        baseLabel: prev.baseLabel,
+        variantHint: prev.variantHint,
+        name: prev.name,
+        assetClass: prev.assetClass,
+        imageUrl: prev.imageUrl,
+        marketValueBase: prev.marketValueBase + h.marketValueBase.toDouble(),
+        acqDate: mergedEarliest,
+        avgCost: prev.avgCost,
+      );
+    }
   }
   if (heldBySym.isEmpty) return const {};
+
+  // Disambiguate displayLabel if two distinct holdings share the same card title
+  // (e.g. a Raw Near Mint copy and a PSA 10 slab of the same card).
+  final labelCounts = <String, int>{};
+  for (final info in heldBySym.values) {
+    labelCounts[info.baseLabel] = (labelCounts[info.baseLabel] ?? 0) + 1;
+  }
 
   final allHist = await db.select(db.historicalPrices).get();
   final bySym = <String, Map<String, double>>{};
@@ -575,9 +631,17 @@ final assetComparisonProvider =
       pts.add((date: dt, pct: pct));
     }
     if (pts.length >= 2) {
-      result[info.label] = AssetPerfSeries(
-        symbol: info.label,
+      final displayLabel = (labelCounts[info.baseLabel] ?? 1) > 1 &&
+              info.variantHint.isNotEmpty
+          ? '${info.baseLabel} (${info.variantHint})'
+          : info.baseLabel;
+      result[sym] = AssetPerfSeries(
+        symbol: sym,
+        displayLabel: displayLabel,
         name: info.name,
+        assetClass: info.assetClass,
+        marketValueBase: info.marketValueBase,
+        imageUrl: info.imageUrl,
         points: pts,
         totalReturnPercent: pts.last.pct,
       );

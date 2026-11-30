@@ -1066,6 +1066,15 @@ class PokemonCardService {
           ? DecimalUtils.percent(change, prevClose)
           : Decimal.zero;
 
+      final existingHistRows = await (db.select(db.historicalPrices)
+            ..where((t) => t.symbol.equals(sym)))
+          .get();
+      final manualDateKeys = <String>{
+        for (final r in existingHistRows)
+          if (r.source == 'manual_anchor' || r.source == 'manual_interp')
+            r.dateKey,
+      };
+
       await db.transaction(() async {
         await db.into(db.priceQuotes).insertOnConflictUpdate(
               PriceQuotesCompanion.insert(
@@ -1084,15 +1093,21 @@ class PokemonCardService {
                 dateKey: todayKey,
                 closePrice: DecimalUtils.toDbString(val.price),
                 currency: const Value('USD'),
+                source: Value(val.source),
               ),
             );
         for (final entry in val.history.entries) {
+          // Never overwrite user-drawn manual history curves on past dates
+          if (entry.key != todayKey && manualDateKeys.contains(entry.key)) {
+            continue;
+          }
           await db.into(db.historicalPrices).insertOnConflictUpdate(
                 HistoricalPricesCompanion.insert(
                   symbol: sym,
                   dateKey: entry.key,
                   closePrice: DecimalUtils.toDbString(entry.value),
                   currency: const Value('USD'),
+                  source: Value(val.source),
                 ),
               );
         }

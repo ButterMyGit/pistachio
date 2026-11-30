@@ -10,6 +10,7 @@ import 'package:pistachio/core/money.dart';
 import 'package:pistachio/data/db/app_database.dart';
 import 'package:pistachio/data/models/enums.dart';
 import 'package:pistachio/services/market_data_service.dart';
+import 'package:pistachio/services/pokemon_card_service.dart';
 import 'package:pistachio/state/app_providers.dart';
 import 'package:pistachio/theme/cashew_icons.dart';
 import 'package:pistachio/theme/cashew_theme.dart';
@@ -1035,7 +1036,14 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
                                 children: [
                                   Text(
                                     _asset != null
-                                        ? '${_asset!.symbol} · ${_asset!.name}'
+                                        ? () {
+                                            final pkm = PokemonCardMeta.tryParse(
+                                                _asset!.sectorWeightsJson);
+                                            if (pkm != null) {
+                                              return '${pkm.shortTitle} · ${pkm.variantLabel}';
+                                            }
+                                            return '${_asset!.symbol} · ${_asset!.name}';
+                                          }()
                                         : (_needsAsset
                                             ? 'Select Asset (Stock, ETF, Metal, Crypto)'
                                             : 'Asset (optional — leave empty for Cash)'),
@@ -1089,7 +1097,15 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
                               Expanded(
                                 child: Text(
                                   _counterpartyAsset != null
-                                      ? 'Into: ${_counterpartyAsset!.symbol} · ${_counterpartyAsset!.name}'
+                                      ? () {
+                                          final pkm = PokemonCardMeta.tryParse(
+                                              _counterpartyAsset!
+                                                  .sectorWeightsJson);
+                                          if (pkm != null) {
+                                            return 'Into: ${pkm.shortTitle}';
+                                          }
+                                          return 'Into: ${_counterpartyAsset!.symbol} · ${_counterpartyAsset!.name}';
+                                        }()
                                       : 'Select Target Asset (for Swap)',
                                   style: const TextStyle(
                                       fontWeight: FontWeight.w700),
@@ -1728,19 +1744,51 @@ class _AssetPickerSheetState extends ConsumerState<_AssetPickerSheet> {
                           style: TextStyle(fontWeight: FontWeight.w700)),
                     ),
                     for (final a in filteredLocal)
-                      ListTile(
-                        leading: CashewIcons.badge(
-                          AssetClass.fromDb(a.assetClass).defaultIcon,
-                          color: Theme.of(context).colorScheme.primary,
-                          size: 38,
-                        ),
-                        title: Text(a.symbol,
-                            style: const TextStyle(fontWeight: FontWeight.w700)),
-                        subtitle: Text(
-                            '${a.name} · ${AssetClass.fromDb(a.assetClass).label}'),
-                        trailing: Text(a.currency),
-                        onTap: () => Navigator.pop(context, a),
-                      ),
+                      Builder(builder: (_) {
+                        final pkm =
+                            PokemonCardMeta.tryParse(a.sectorWeightsJson);
+                        final thumb = pkm?.resolvedImageUrl;
+                        return ListTile(
+                          leading: thumb != null
+                              ? ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Image.network(
+                                    thumb,
+                                    width: 32,
+                                    height: 42,
+                                    fit: BoxFit.contain,
+                                    errorBuilder: (_, __, ___) =>
+                                        CashewIcons.badge(
+                                      AssetClass.fromDb(a.assetClass)
+                                          .defaultIcon,
+                                      color:
+                                          Theme.of(context).colorScheme.primary,
+                                      size: 38,
+                                    ),
+                                  ),
+                                )
+                              : CashewIcons.badge(
+                                  AssetClass.fromDb(a.assetClass).defaultIcon,
+                                  color: Theme.of(context).colorScheme.primary,
+                                  size: 38,
+                                ),
+                          title: Text(
+                            pkm?.shortTitle ?? a.symbol,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(
+                            pkm != null
+                                ? '${pkm.setName} · ${pkm.variantLabel}'
+                                : '${a.name} · ${AssetClass.fromDb(a.assetClass).label}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: Text(a.currency),
+                          onTap: () => Navigator.pop(context, a),
+                        );
+                      }),
                   ],
                   if (_remoteResults.isNotEmpty) ...[
                     const Padding(

@@ -6,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:pistachio/core/money.dart';
 import 'package:pistachio/core/net_worth_engine.dart';
+import 'package:pistachio/data/models/enums.dart';
 import 'package:pistachio/state/app_providers.dart';
+import 'package:pistachio/theme/cashew_icons.dart';
 import 'package:pistachio/theme/cashew_theme.dart';
 import 'package:pistachio/ui/widgets/cashew_cards.dart';
 import 'package:pistachio/ui/widgets/chart_helpers.dart';
@@ -512,20 +514,18 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                   allSeries: compareData,
                   selectedSymbols: _compareSymbols,
                   selectedRange: compareRange,
+                  baseCurrency: settings.baseCurrency,
+                  privacyMode: settings.privacyMode,
                   onSelectRange: (r) {
                     HapticFeedback.selectionClick();
                     ref.read(compareRangeProvider.notifier).state = r;
                   },
-                  onToggleSymbol: (sym) {
+                  onUpdateSelection: (next) {
                     HapticFeedback.selectionClick();
                     setState(() {
-                      if (_compareSymbols.contains(sym)) {
-                        if (_compareSymbols.length > 1) {
-                          _compareSymbols.remove(sym);
-                        }
-                      } else if (_compareSymbols.length < 6) {
-                        _compareSymbols.add(sym);
-                      }
+                      _compareSymbols
+                        ..clear()
+                        ..addAll(next);
                     });
                   },
                 ),
@@ -650,21 +650,26 @@ class _AssetComparisonCard extends StatefulWidget {
     required this.allSeries,
     required this.selectedSymbols,
     required this.selectedRange,
+    required this.baseCurrency,
+    required this.privacyMode,
     required this.onSelectRange,
-    required this.onToggleSymbol,
+    required this.onUpdateSelection,
   });
 
   final Map<String, AssetPerfSeries> allSeries;
   final Set<String> selectedSymbols;
   final NetWorthRange selectedRange;
+  final String baseCurrency;
+  final bool privacyMode;
   final void Function(NetWorthRange) onSelectRange;
-  final void Function(String symbol) onToggleSymbol;
+  final void Function(Set<String> nextSelection) onUpdateSelection;
 
   @override
   State<_AssetComparisonCard> createState() => _AssetComparisonCardState();
 }
 
 class _AssetComparisonCardState extends State<_AssetComparisonCard> {
+  static const int _maxCompare = 6;
   int? _scrubX;
 
   @override
@@ -673,6 +678,335 @@ class _AssetComparisonCardState extends State<_AssetComparisonCard> {
     if (oldWidget.selectedRange != widget.selectedRange) {
       _scrubX = null;
     }
+  }
+
+  Future<void> _openAssetPicker(
+    List<String> rankedByValue,
+    Map<String, Color> colorOf,
+  ) async {
+    final draft = Set<String>.from(
+      widget.selectedSymbols.where((s) => widget.allSeries.containsKey(s)),
+    );
+    var query = '';
+    AssetClass? classFilter;
+
+    // Only show asset class filter chips that actually exist in the portfolio
+    final presentClasses = <AssetClass>[];
+    for (final cls in AssetClass.values) {
+      if (widget.allSeries.values.any((s) => s.assetClass == cls)) {
+        presentClasses.add(cls);
+      }
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) {
+        final pColors = PistachioColors.of(ctx);
+        final cs = Theme.of(ctx).colorScheme;
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final q = query.trim().toLowerCase();
+            final filtered = rankedByValue.where((sym) {
+              final item = widget.allSeries[sym]!;
+              if (classFilter != null && item.assetClass != classFilter) {
+                return false;
+              }
+              if (q.isNotEmpty) {
+                final hay =
+                    '${item.displayLabel} ${item.name} ${item.symbol} ${item.assetClass.label}'
+                        .toLowerCase();
+                if (!hay.contains(q)) return false;
+              }
+              return true;
+            }).toList();
+
+            return DraggableScrollableSheet(
+              initialChildSize: 0.78,
+              maxChildSize: 0.94,
+              minChildSize: 0.5,
+              expand: false,
+              builder: (_, scrollCtrl) => Column(
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Theme.of(ctx).dividerColor,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 12, 12, 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Compare Assets',
+                                style: TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                'Choose up to $_maxCompare holdings (${draft.length}/$_maxCompare selected)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: pColors.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        FilledButton(
+                          onPressed: draft.isEmpty
+                              ? null
+                              : () {
+                                  widget.onUpdateSelection(draft);
+                                  Navigator.pop(ctx);
+                                },
+                          child: const Text('Apply'),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Search field
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: TextField(
+                      decoration: InputDecoration(
+                        hintText: 'Search ticker, card, set, or asset...',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                        suffixIcon: query.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.close_rounded, size: 18),
+                                onPressed: () =>
+                                    setModalState(() => query = ''),
+                              )
+                            : null,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 10),
+                      ),
+                      onChanged: (v) => setModalState(() => query = v),
+                    ),
+                  ),
+
+                  // Class filter + quick selection presets
+                  SizedBox(
+                    height: 36,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      children: [
+                        if (presentClasses.length > 1) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              label: const Text('All',
+                                  style: TextStyle(fontSize: 12)),
+                              showCheckmark: false,
+                              visualDensity: VisualDensity.compact,
+                              selected: classFilter == null,
+                              onSelected: (_) =>
+                                  setModalState(() => classFilter = null),
+                            ),
+                          ),
+                          for (final cls in presentClasses)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: ChoiceChip(
+                                label: Text(cls.label,
+                                    style: const TextStyle(fontSize: 12)),
+                                showCheckmark: false,
+                                visualDensity: VisualDensity.compact,
+                                selected: classFilter == cls,
+                                onSelected: (_) => setModalState(() =>
+                                    classFilter =
+                                        classFilter == cls ? null : cls),
+                              ),
+                            ),
+                        ],
+                        ActionChip(
+                          label: const Text('Top 3',
+                              style: TextStyle(fontSize: 12)),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            setModalState(() {
+                              draft
+                                ..clear()
+                                ..addAll(rankedByValue.take(3));
+                            });
+                          },
+                        ),
+                        const SizedBox(width: 6),
+                        if (rankedByValue.length >= 5)
+                          ActionChip(
+                            label: const Text('Top 5',
+                                style: TextStyle(fontSize: 12)),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              setModalState(() {
+                                draft
+                                  ..clear()
+                                  ..addAll(rankedByValue.take(5));
+                              });
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Divider(height: 1),
+
+                  // Asset list
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? Center(
+                            child: Text(
+                              'No matching assets with price history.',
+                              style: TextStyle(color: pColors.textMuted),
+                            ),
+                          )
+                        : ListView.builder(
+                            controller: scrollCtrl,
+                            padding: const EdgeInsets.fromLTRB(12, 6, 12, 24),
+                            itemCount: filtered.length,
+                            itemBuilder: (_, idx) {
+                              final sym = filtered[idx];
+                              final item = widget.allSeries[sym]!;
+                              final sel = draft.contains(sym);
+                              final atLimit =
+                                  !sel && draft.length >= _maxCompare;
+                              final pct = item.totalReturnPercent;
+                              final col = colorOf[sym] ?? cs.primary;
+
+                              return ListTile(
+                                enabled: !atLimit,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                selected: sel,
+                                selectedTileColor:
+                                    col.withValues(alpha: 0.10),
+                                contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 2),
+                                leading: item.imageUrl != null
+                                    ? ClipRRect(
+                                        borderRadius: BorderRadius.circular(8),
+                                        child: Image.network(
+                                          item.imageUrl!,
+                                          width: 34,
+                                          height: 44,
+                                          fit: BoxFit.contain,
+                                          errorBuilder: (_, __, ___) =>
+                                              CashewIcons.badge(
+                                            item.assetClass.defaultIcon,
+                                            color: col,
+                                            size: 36,
+                                          ),
+                                        ),
+                                      )
+                                    : CashewIcons.badge(
+                                        item.assetClass.defaultIcon,
+                                        color: col,
+                                        size: 36,
+                                      ),
+                                title: Text(
+                                  item.displayLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  item.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: pColors.textMuted,
+                                  ),
+                                ),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
+                                        Text(
+                                          '${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(1)}%',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 13,
+                                            color: pct >= 0
+                                                ? pColors.gain
+                                                : pColors.loss,
+                                          ),
+                                        ),
+                                        Text(
+                                          DecimalUtils.formatCurrency(
+                                            Decimal.parse(item.marketValueBase
+                                                .toStringAsFixed(2)),
+                                            widget.baseCurrency,
+                                            privacyMode: widget.privacyMode,
+                                            compact: true,
+                                          ),
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: pColors.textMuted,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Icon(
+                                      sel
+                                          ? Icons.check_circle_rounded
+                                          : Icons.radio_button_unchecked_rounded,
+                                      color: sel ? col : pColors.textMuted,
+                                    ),
+                                  ],
+                                ),
+                                onTap: atLimit
+                                    ? null
+                                    : () {
+                                        HapticFeedback.selectionClick();
+                                        setModalState(() {
+                                          if (sel) {
+                                            if (draft.length > 1) {
+                                              draft.remove(sym);
+                                            }
+                                          } else if (draft.length <
+                                              _maxCompare) {
+                                            draft.add(sym);
+                                          }
+                                        });
+                                      },
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   @override
@@ -696,13 +1030,15 @@ class _AssetComparisonCardState extends State<_AssetComparisonCard> {
       );
     }
 
-    final symbols = widget.allSeries.keys.toList()..sort();
-    final activeList = symbols
+    final rankedByValue = widget.allSeries.keys.toList()
+      ..sort((a, b) => widget.allSeries[b]!.marketValueBase
+          .compareTo(widget.allSeries[a]!.marketValueBase));
+    final activeList = rankedByValue
         .where((s) => widget.selectedSymbols.contains(s))
         .toList();
     final colorOf = <String, Color>{
-      for (var i = 0; i < symbols.length; i++)
-        symbols[i]: PistachioPalettes
+      for (var i = 0; i < rankedByValue.length; i++)
+        rankedByValue[i]: PistachioPalettes
             .chartColors[i % PistachioPalettes.chartColors.length],
     };
 
@@ -777,29 +1113,122 @@ class _AssetComparisonCardState extends State<_AssetComparisonCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: symbols.map((sym) {
-              final sel = widget.selectedSymbols.contains(sym);
-              final col = colorOf[sym]!;
-              return FilterChip(
-                label: Text(
-                  sym,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12,
-                    color: sel ? Colors.white : null,
-                  ),
+          // Scalable Cashew-style Dropdown Picker Bar (handles 5 or 500 assets cleanly!)
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => _openAssetPicker(rankedByValue, colorOf),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: pColors.softSurface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: cs.primary.withValues(alpha: 0.22),
                 ),
-                selected: sel,
-                selectedColor: col,
-                checkmarkColor: Colors.white,
-                visualDensity: VisualDensity.compact,
-                onSelected: (_) => widget.onToggleSymbol(sym),
-              );
-            }).toList(),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.tune_rounded, size: 18, color: cs.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      activeList.isEmpty
+                          ? 'Select assets to compare...'
+                          : 'Comparing ${activeList.length} of ${rankedByValue.length} assets',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: cs.primary.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      'Select',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: cs.primary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(Icons.keyboard_arrow_down_rounded,
+                      size: 20, color: pColors.textMuted),
+                ],
+              ),
+            ),
           ),
+
+          // Compact removable pills for ONLY the active compared assets
+          if (activeList.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: activeList.map((sym) {
+                final item = widget.allSeries[sym]!;
+                final col = colorOf[sym]!;
+                return Container(
+                  padding: const EdgeInsets.fromLTRB(8, 5, 6, 5),
+                  decoration: BoxDecoration(
+                    color: col.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: col.withValues(alpha: 0.35)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: col,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 150),
+                        child: Text(
+                          item.displayLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12,
+                            color: cs.onSurface,
+                          ),
+                        ),
+                      ),
+                      if (activeList.length > 1) ...[
+                        const SizedBox(width: 4),
+                        GestureDetector(
+                          onTap: () {
+                            final next = Set<String>.from(widget.selectedSymbols)
+                              ..remove(sym);
+                            widget.onUpdateSelection(next);
+                          },
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 14,
+                            color: pColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
           const SizedBox(height: 10),
           Text(
             scrubbedDate != null
@@ -939,18 +1368,32 @@ class _AssetComparisonCardState extends State<_AssetComparisonCard> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Text(sym,
-                          style: const TextStyle(fontWeight: FontWeight.w700)),
-                      const SizedBox(width: 6),
                       Expanded(
-                        child: Text(
-                          item.name,
-                          style:
-                              TextStyle(fontSize: 12, color: pColors.textMuted),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.displayLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                            if (item.name.isNotEmpty &&
+                                item.name != item.displayLabel)
+                              Text(
+                                item.name,
+                                style: TextStyle(
+                                    fontSize: 11.5, color: pColors.textMuted),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                          ],
                         ),
                       ),
+                      const SizedBox(width: 8),
                       Text(
                         '${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(2)}%',
                         style: TextStyle(

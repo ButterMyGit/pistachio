@@ -8,6 +8,7 @@ import 'package:pistachio/core/accounting_engine.dart';
 import 'package:pistachio/core/money.dart';
 import 'package:pistachio/core/net_worth_engine.dart';
 import 'package:pistachio/data/models/enums.dart';
+import 'package:pistachio/services/pokemon_card_service.dart';
 import 'package:pistachio/state/app_providers.dart';
 import 'package:pistachio/theme/cashew_icons.dart';
 import 'package:pistachio/theme/cashew_theme.dart';
@@ -454,24 +455,48 @@ class HomeScreen extends ConsumerWidget {
                         final amt = DecimalUtils.parse(act.cashAmount);
                         final qty = DecimalUtils.parse(act.quantity);
 
+                        final pkm = asset != null
+                            ? PokemonCardMeta.tryParse(asset.sectorWeightsJson)
+                            : null;
+                        final assetLabel = pkm?.shortTitle ?? asset?.symbol;
+                        final pkmThumb = pkm?.resolvedImageUrl;
+
                         return ListTile(
                           onTap: () => showQuickEntrySheet(
                             context,
                             existingActivity: act,
                           ),
-                          leading: CashewIcons.badge(
-                            asset != null
-                                ? AssetClass.fromDb(asset.assetClass)
-                                    .defaultIcon
-                                : 'cash-bill-dollar.png',
-                            color: acct != null
-                                ? Color(acct.colorValue)
-                                : cs.primary,
-                            size: 40,
-                          ),
+                          leading: pkmThumb != null
+                              ? ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Image.network(
+                                    pkmThumb,
+                                    width: 34,
+                                    height: 44,
+                                    fit: BoxFit.contain,
+                                    errorBuilder: (_, __, ___) =>
+                                        CashewIcons.badge(
+                                      AssetClass.collectible.defaultIcon,
+                                      color: acct != null
+                                          ? Color(acct.colorValue)
+                                          : cs.primary,
+                                      size: 40,
+                                    ),
+                                  ),
+                                )
+                              : CashewIcons.badge(
+                                  asset != null
+                                      ? AssetClass.fromDb(asset.assetClass)
+                                          .defaultIcon
+                                      : 'cash-bill-dollar.png',
+                                  color: acct != null
+                                      ? Color(acct.colorValue)
+                                      : cs.primary,
+                                  size: 40,
+                                ),
                           title: Text(
-                            asset != null
-                                ? '${type.label} ${asset.symbol}'
+                            assetLabel != null
+                                ? '${type.label} $assetLabel'
                                 : type.label,
                             style: const TextStyle(fontWeight: FontWeight.w700),
                             maxLines: 1,

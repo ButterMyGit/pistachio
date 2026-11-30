@@ -937,6 +937,7 @@ class MarketDataService {
 
     final assetsToFetch = allAssets.where((a) {
       final cls = AssetClass.fromDb(a.assetClass);
+      if (cls == AssetClass.collectible) return false;
       return referencedAssetIds.contains(a.id) || cls == AssetClass.preciousMetal;
     }).toList();
 
