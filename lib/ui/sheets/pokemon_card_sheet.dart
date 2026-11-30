@@ -44,6 +44,7 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
   final _notesCtrl = TextEditingController();
 
   bool _searching = false;
+  bool _hasSearched = false;
   bool _fetchingVal = false;
   bool _saving = false;
   List<PokemonCardSearchHit> _hits = const [];
@@ -97,7 +98,10 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
   Future<void> _runSearch() async {
     final q = _searchCtrl.text.trim();
     if (q.isEmpty) return;
-    setState(() => _searching = true);
+    setState(() {
+      _searching = true;
+      _hasSearched = true;
+    });
     try {
       final svc = await _buildService();
       final results = await svc.searchCards(q);
@@ -329,16 +333,14 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
     }
 
     _accountId ??= accounts.first.id;
-    final printings = (_selected?.tcgplayerPrices.keys.toList() ?? const [])
-      ..addAll([
-        if (!(_selected?.tcgplayerPrices.containsKey('holofoil') ?? false))
-          'holofoil',
-        if (!(_selected?.tcgplayerPrices.containsKey('normal') ?? false))
-          'normal',
-        if (!(_selected?.tcgplayerPrices.containsKey('reverseHolofoil') ??
-            false))
-          'reverseHolofoil',
-      ]);
+    final printings = <String>[
+      ...?_selected?.tcgplayerPrices.keys,
+      if (!(_selected?.tcgplayerPrices.containsKey('holofoil') ?? false))
+        'holofoil',
+      if (!(_selected?.tcgplayerPrices.containsKey('normal') ?? false)) 'normal',
+      if (!(_selected?.tcgplayerPrices.containsKey('reverseHolofoil') ?? false))
+        'reverseHolofoil',
+    ];
 
     return DraggableScrollableSheet(
       initialChildSize: 0.92,
@@ -418,6 +420,33 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
                       ),
                     ],
                   ),
+                  if (_selected == null && _hasSearched && !_searching && _hits.isEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      'No matching cards returned. Try a shorter name (e.g. "Charizard") or add manually below.',
+                      style: TextStyle(fontSize: 12.5, color: pColors.textMuted),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        final customName = _searchCtrl.text.trim().isNotEmpty
+                            ? _searchCtrl.text.trim()
+                            : 'Custom Pokémon Card';
+                        setState(() {
+                          _selected = PokemonCardSearchHit(
+                            cardId:
+                                'custom-${DateTime.now().millisecondsSinceEpoch}',
+                            name: customName,
+                            setName: 'Custom / Japanese / Promo',
+                            number: '001',
+                          );
+                          _printing = 'holofoil';
+                        });
+                      },
+                      icon: const Icon(Icons.edit_note_rounded, size: 18),
+                      label: const Text('Add Card Manually'),
+                    ),
+                  ],
                   if (_selected == null && _hits.isNotEmpty) ...[
                     const SizedBox(height: 12),
                     ..._hits.take(10).map((hit) {
