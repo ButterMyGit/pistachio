@@ -8,6 +8,7 @@ import 'package:pistachio/ui/screens/activities_screen.dart';
 import 'package:pistachio/ui/screens/analytics_screen.dart';
 import 'package:pistachio/ui/screens/home_screen.dart';
 import 'package:pistachio/ui/screens/more_screen.dart';
+import 'package:pistachio/ui/screens/onboarding_screen.dart';
 import 'package:pistachio/ui/sheets/quick_entry_sheet.dart';
 
 class AppShell extends ConsumerStatefulWidget {
@@ -59,6 +60,28 @@ class _AppShellState extends ConsumerState<AppShell>
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(appSettingsProvider);
+    final accountsAsync = ref.watch(accountsStreamProvider);
+    final activitiesAsync = ref.watch(activitiesStreamProvider);
+
+    // Show clean skippable Welcome Setup ONLY on fresh empty installs
+    // (never interrupts existing users who already have accounts or transactions!)
+    final hasAnyData = (accountsAsync.valueOrNull?.isNotEmpty ?? false) ||
+        (activitiesAsync.valueOrNull?.isNotEmpty ?? false);
+    if (settings.isLoaded &&
+        !settings.hasCompletedOnboarding &&
+        !settings.isDemoMode &&
+        accountsAsync.hasValue &&
+        activitiesAsync.hasValue) {
+      if (hasAnyData) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          ref
+              .read(appSettingsProvider.notifier)
+              .update(settings.copyWith(hasCompletedOnboarding: true));
+        });
+      } else {
+        return const OnboardingScreen();
+      }
+    }
 
     if (!_checkedInitialLock && settings.biometricLock) {
       _checkedInitialLock = true;

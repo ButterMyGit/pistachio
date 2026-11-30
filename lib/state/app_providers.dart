@@ -30,6 +30,7 @@ class AppSettings {
   ];
 
   const AppSettings({
+    this.isLoaded = false,
     this.baseCurrency = 'USD',
     this.themeMode = ThemeMode.system,
     this.accentColorValue = 0xFF63A355,
@@ -44,8 +45,12 @@ class AppSettings {
     this.analyticsSectionOrder = defaultAnalyticsOrder,
     this.hiddenAnalyticsSections = const {},
     this.enablePokemonTracking = false,
+    this.hasCompletedOnboarding = false,
+    this.isDemoMode = false,
+    this.hadRealDataBeforeDemo = false,
   });
 
+  final bool isLoaded;
   final String baseCurrency;
   final ThemeMode themeMode;
   final int accentColorValue;
@@ -60,10 +65,14 @@ class AppSettings {
   final List<String> analyticsSectionOrder;
   final Set<String> hiddenAnalyticsSections;
   final bool enablePokemonTracking;
+  final bool hasCompletedOnboarding;
+  final bool isDemoMode;
+  final bool hadRealDataBeforeDemo;
 
   Color get accentColor => Color(accentColorValue);
 
   AppSettings copyWith({
+    bool? isLoaded,
     String? baseCurrency,
     ThemeMode? themeMode,
     int? accentColorValue,
@@ -79,8 +88,12 @@ class AppSettings {
     List<String>? analyticsSectionOrder,
     Set<String>? hiddenAnalyticsSections,
     bool? enablePokemonTracking,
+    bool? hasCompletedOnboarding,
+    bool? isDemoMode,
+    bool? hadRealDataBeforeDemo,
   }) {
     return AppSettings(
+      isLoaded: isLoaded ?? this.isLoaded,
       baseCurrency: baseCurrency ?? this.baseCurrency,
       themeMode: themeMode ?? this.themeMode,
       accentColorValue: accentColorValue ?? this.accentColorValue,
@@ -100,6 +113,11 @@ class AppSettings {
           hiddenAnalyticsSections ?? this.hiddenAnalyticsSections,
       enablePokemonTracking:
           enablePokemonTracking ?? this.enablePokemonTracking,
+      hasCompletedOnboarding:
+          hasCompletedOnboarding ?? this.hasCompletedOnboarding,
+      isDemoMode: isDemoMode ?? this.isDemoMode,
+      hadRealDataBeforeDemo:
+          hadRealDataBeforeDemo ?? this.hadRealDataBeforeDemo,
     );
   }
 }
@@ -113,6 +131,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
     final prefs = await SharedPreferences.getInstance();
     final modeIdx = prefs.getInt('themeMode') ?? 0;
     state = AppSettings(
+      isLoaded: true,
       baseCurrency: prefs.getString('baseCurrency') ?? 'USD',
       themeMode: ThemeMode.values[modeIdx.clamp(0, 2)],
       accentColorValue: prefs.getInt('accentColorValue') ??
@@ -132,11 +151,14 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
       hiddenAnalyticsSections:
           (prefs.getStringList('hiddenAnalyticsSections') ?? const []).toSet(),
       enablePokemonTracking: prefs.getBool('enablePokemonTracking') ?? false,
+      hasCompletedOnboarding: prefs.getBool('hasCompletedOnboarding') ?? false,
+      isDemoMode: prefs.getBool('isDemoMode') ?? false,
+      hadRealDataBeforeDemo: prefs.getBool('hadRealDataBeforeDemo') ?? false,
     );
   }
 
   Future<void> update(AppSettings next) async {
-    state = next;
+    state = next.copyWith(isLoaded: true);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('baseCurrency', next.baseCurrency);
     await prefs.setInt('themeMode', next.themeMode.index);
@@ -153,6 +175,9 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
     await prefs.setStringList(
         'hiddenAnalyticsSections', next.hiddenAnalyticsSections.toList());
     await prefs.setBool('enablePokemonTracking', next.enablePokemonTracking);
+    await prefs.setBool('hasCompletedOnboarding', next.hasCompletedOnboarding);
+    await prefs.setBool('isDemoMode', next.isDemoMode);
+    await prefs.setBool('hadRealDataBeforeDemo', next.hadRealDataBeforeDemo);
     if (next.lastRefreshIso != null) {
       await prefs.setString('lastRefreshIso', next.lastRefreshIso!);
     }

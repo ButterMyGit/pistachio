@@ -7,10 +7,12 @@ import 'package:intl/intl.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:pistachio/core/money.dart';
 import 'package:pistachio/services/backup_sync_service.dart';
+import 'package:pistachio/services/demo_portfolio_service.dart';
 import 'package:pistachio/state/app_providers.dart';
 import 'package:pistachio/theme/cashew_icons.dart';
 import 'package:pistachio/theme/cashew_theme.dart';
 import 'package:pistachio/ui/screens/import_screen.dart';
+import 'package:pistachio/ui/screens/onboarding_screen.dart';
 import 'package:pistachio/ui/sheets/category_editor_sheet.dart';
 import 'package:pistachio/ui/sheets/manage_accounts_sheet.dart';
 import 'package:pistachio/ui/sheets/pending_actions_sheet.dart';
@@ -392,6 +394,100 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
               ),
             ),
           ],
+          const SizedBox(height: 12),
+
+          // 2b. Safe Demo Portfolio Toggle (auto-stashes & restores real portfolio!)
+          CashewCard(
+            onTap: _syncBusy
+                ? null
+                : () async {
+                    setState(() => _syncBusy = true);
+                    try {
+                      if (settings.isDemoMode) {
+                        final restored =
+                            await DemoPortfolioService.exitDemoMode(ref);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(restored
+                                  ? 'Exited Demo Mode — your real portfolio was restored.'
+                                  : 'Exited Demo Mode — portfolio reset to clean slate.'),
+                            ),
+                          );
+                        }
+                      } else {
+                        await DemoPortfolioService.enterDemoMode(ref);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Demo Mode active! Your real portfolio is safely stashed until you exit.',
+                              ),
+                            ),
+                          );
+                        }
+                      }
+                    } finally {
+                      if (mounted) setState(() => _syncBusy = false);
+                    }
+                  },
+            child: Row(
+              children: [
+                CashewIcons.badge(
+                  'charts.png',
+                  color: settings.isDemoMode
+                      ? const Color(0xFFFFA726)
+                      : const Color(0xFF5C6BC0),
+                  size: 42,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        settings.isDemoMode
+                            ? 'Exit Demo Mode'
+                            : 'Try Demo Portfolio',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 15.5),
+                      ),
+                      Text(
+                        settings.isDemoMode
+                            ? (settings.hadRealDataBeforeDemo
+                                ? 'Active · Tap to restore your real portfolio'
+                                : 'Active · Tap to wipe demo & start fresh')
+                            : 'Explore sample charts safely (stashes your real data)',
+                        style:
+                            TextStyle(fontSize: 12, color: pColors.textMuted),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                if (settings.isDemoMode)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFA726).withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: const Text(
+                      'ON',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFFFFA726),
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: 4),
+                const Icon(Icons.chevron_right_rounded),
+              ],
+            ),
+          ),
           const SizedBox(height: 16),
 
           // 3. Backup & Restore
@@ -599,7 +695,7 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Pistachio v1.3 · Inspired by Cashew (GPL-3.0 assets attributed in NOTICE)',
+                  'Pistachio v1.4 · Inspired by Cashew (GPL-3.0 assets attributed in NOTICE)',
                   style: TextStyle(fontSize: 11.5, color: pColors.textMuted),
                   textAlign: TextAlign.center,
                 ),
@@ -791,6 +887,25 @@ class _AdvancedSettingsScreen extends ConsumerWidget {
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: onShowApiKeys,
+                ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                ListTile(
+                  leading:
+                      Icon(Icons.waving_hand_outlined, color: cs.primary),
+                  title: const Text(
+                    'Replay Welcome Setup',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    'Preview the first-run setup & currency/theme picker',
+                    style: TextStyle(fontSize: 12, color: pColors.textMuted),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const OnboardingScreen(isReplay: true),
+                    ),
+                  ),
                 ),
               ],
             ),

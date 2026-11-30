@@ -703,22 +703,30 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
                                       existingActivity: act,
                                     ),
                                     leading: pkmThumb != null
-                                        ? ClipRRect(
-                                            borderRadius:
-                                                BorderRadius.circular(8),
-                                            child: Image.network(
-                                              pkmThumb,
-                                              width: 34,
-                                              height: 44,
-                                              fit: BoxFit.contain,
-                                              errorBuilder: (_, __, ___) =>
-                                                  CashewIcons.badge(
-                                                AssetClass
-                                                    .collectible.defaultIcon,
-                                                color: acct != null
-                                                    ? Color(acct.colorValue)
-                                                    : cs.primary,
-                                                size: 40,
+                                        ? Container(
+                                            width: 40,
+                                            height: 40,
+                                            padding: const EdgeInsets.all(2),
+                                            decoration: BoxDecoration(
+                                              color: pColors.softSurface,
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                            ),
+                                            child: ClipRRect(
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              child: Image.network(
+                                                pkmThumb,
+                                                fit: BoxFit.contain,
+                                                errorBuilder: (_, __, ___) =>
+                                                    CashewIcons.badge(
+                                                  AssetClass
+                                                      .collectible.defaultIcon,
+                                                  color: acct != null
+                                                      ? Color(acct.colorValue)
+                                                      : cs.primary,
+                                                  size: 36,
+                                                ),
                                               ),
                                             ),
                                           )
