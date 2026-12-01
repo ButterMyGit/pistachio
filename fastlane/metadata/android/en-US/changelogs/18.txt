@@ -1,0 +1,4 @@
+- Added "Replace existing transactions in this account" option to CSV Import preview so importing a full ledger into an existing account never creates duplicate holdings
+- Added smart collectible identity deduplication on import (matches existing cards by cardId + grade/sealed status even if symbol suffixes differ)
+- Added "Clear All Transactions" to the Account menu for quick 1-tap cleanup of any single account
+- Fixed Generic CSV column dropdown state refresh when switching CSV files

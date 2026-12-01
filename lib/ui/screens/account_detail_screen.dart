@@ -40,6 +40,44 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
   NetWorthRange _range = NetWorthRange.oneYear;
   int? _scrubIndex;
 
+  Future<void> _confirmClearAccountTransactions(Account acct) async {
+    final pColors = PistachioColors.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Clear ${acct.name}?'),
+        content: Text(
+          'This removes all transactions and holdings inside "${acct.name}". '
+          'Other accounts will not be affected.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: pColors.loss),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Clear All'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final db = ref.read(databaseProvider);
+    await (db.delete(db.activities)
+          ..where((t) => t.accountId.equals(widget.accountId)))
+        .go();
+    ref.invalidate(netWorthSeriesProvider);
+    ref.invalidate(accountNetWorthSeriesProvider);
+    ref.invalidate(assetComparisonProvider);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Cleared all transactions in ${acct.name}.')),
+      );
+    }
+  }
+
   Future<void> _showCorrectCashBalanceDialog(
     AccountSummary summary,
     AppSettings settings,
@@ -242,6 +280,8 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
               } else if (val == 'trade_flip') {
                 showCollectibleTradeSheet(context,
                     accountId: widget.accountId);
+              } else if (val == 'clear_all') {
+                _confirmClearAccountTransactions(acct);
               }
             },
             itemBuilder: (_) => [
@@ -289,6 +329,20 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                     ],
                   ),
                 ),
+              const PopupMenuItem(
+                value: 'clear_all',
+                child: Row(
+                  children: [
+                    Icon(Icons.delete_sweep_outlined,
+                        size: 20, color: Color(0xFFEF5350)),
+                    SizedBox(width: 12),
+                    Text(
+                      'Clear All Transactions',
+                      style: TextStyle(color: Color(0xFFEF5350)),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
         ],

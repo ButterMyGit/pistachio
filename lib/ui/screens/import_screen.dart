@@ -42,6 +42,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
   int? _notesCol;
   int? _marketPriceCol;
   int? _metadataCol;
+  bool _replaceAccountActivities = false;
   bool _busy = false;
 
   final _krakenKeyCtrl = TextEditingController();
@@ -329,19 +330,25 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
         db: ref.read(databaseProvider),
         accountId: _selectedAccountId!,
         rows: _preview!.rows,
+        replaceAccountActivities: _replaceAccountActivities,
       );
       ref.invalidate(netWorthSeriesProvider);
+      ref.invalidate(accountNetWorthSeriesProvider);
+      ref.invalidate(assetComparisonProvider);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Imported ${summary.insertedCount} activities (${summary.skippedDuplicates} duplicates skipped).',
+              _replaceAccountActivities
+                  ? 'Replaced account history with ${summary.insertedCount} imported activities.'
+                  : 'Imported ${summary.insertedCount} activities (${summary.skippedDuplicates} duplicates skipped).',
             ),
           ),
         );
         setState(() {
           _preview = null;
           _rawGenericCsv = null;
+          _replaceAccountActivities = false;
         });
       }
     } catch (e) {
@@ -675,14 +682,37 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                       ),
                     ),
                   const SizedBox(height: 12),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text(
+                      'Replace existing transactions in this account',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                    ),
+                    subtitle: Text(
+                      _replaceAccountActivities
+                          ? 'Clears current transactions in the selected account before importing to prevent duplicate holdings'
+                          : 'Appends new rows and skips SHA-256 duplicates',
+                      style: TextStyle(fontSize: 11.5, color: pColors.textMuted),
+                    ),
+                    value: _replaceAccountActivities,
+                    onChanged: (v) =>
+                        setState(() => _replaceAccountActivities = v),
+                  ),
+                  const SizedBox(height: 8),
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
-                      onPressed: (_busy || _preview!.newRows.isEmpty)
+                      onPressed: (_busy ||
+                              (!_replaceAccountActivities &&
+                                  _preview!.newRows.isEmpty) ||
+                              _preview!.rows.isEmpty)
                           ? null
                           : _commitPreview,
                       icon: const Icon(Icons.check_circle_rounded),
-                      label: Text('Import ${_preview!.newRows.length} Activities'),
+                      label: Text(_replaceAccountActivities
+                          ? 'Replace & Import ${_preview!.rows.length} Activities'
+                          : 'Import ${_preview!.newRows.length} Activities'),
                     ),
                   ),
                 ],
@@ -701,6 +731,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
     bool nullable = false,
   }) {
     return DropdownButtonFormField<int?>(
+      key: ValueKey('${label}_${value}_${_genericHeaders.length}'),
       initialValue: value,
       decoration: InputDecoration(labelText: label, isDense: true),
       items: [

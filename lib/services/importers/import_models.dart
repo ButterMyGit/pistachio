@@ -6,6 +6,7 @@ import 'package:drift/drift.dart';
 import 'package:pistachio/core/money.dart';
 import 'package:pistachio/data/db/app_database.dart';
 import 'package:pistachio/data/models/enums.dart';
+import 'package:pistachio/services/pokemon_card_service.dart';
 import 'package:uuid/uuid.dart';
 
 enum ImportSource {
@@ -129,24 +130,57 @@ class ImportUtils {
     return sha256.convert(utf8.encode(canonical)).toString();
   }
 
+  static String? _collectibleIdentityKey(String? metadataJson) {
+    final meta = PokemonCardMeta.tryParse(metadataJson);
+    if (meta == null) return null;
+    if (meta.isSealed) {
+      final normName = meta.cardName
+          .toLowerCase()
+          .replaceAll('pokémon', 'pokemon')
+          .replaceAll(RegExp(r'[^a-z0-9]+'), '');
+      return 'SEALED|$normName';
+    }
+    final cid = meta.cardId.trim().toLowerCase();
+    if (cid.isEmpty) return null;
+    if (meta.isGraded) {
+      final g = (meta.grader ?? '').trim().toUpperCase();
+      final gr = (meta.grade ?? '').trim().toUpperCase();
+      return 'GRADED|$cid|$g|$gr';
+    }
+    return 'RAW|$cid';
+  }
+
   static Future<ImportCommitSummary> commitRows({
     required AppDatabase db,
     required String accountId,
     required List<ParsedImportRow> rows,
     bool skipDuplicates = true,
+    bool replaceAccountActivities = false,
   }) async {
     const uuid = Uuid();
+    if (replaceAccountActivities) {
+      await (db.delete(db.activities)
+            ..where((t) => t.accountId.equals(accountId)))
+          .go();
+    }
     final existingHashes = await db.getAllDedupeHashes();
     final allAssets = await db.select(db.assets).get();
     final assetBySym = <String, Asset>{
       for (final a in allAssets) a.symbol.trim().toUpperCase(): a,
     };
+    final collectibleByIdentity = <String, Asset>{};
+    for (final a in allAssets) {
+      if (AssetClass.fromDb(a.assetClass) == AssetClass.collectible) {
+        final k = _collectibleIdentityKey(a.sectorWeightsJson);
+        if (k != null) collectibleByIdentity[k] = a;
+      }
+    }
 
     var inserted = 0;
     var skipped = 0;
     final createdAssets = <String>[];
 
-    Future<String?> ensureAsset(
+    Future<({String id, String symbol})?> ensureAsset(
       String? symbol,
       String? name,
       AssetClass cls,
@@ -169,7 +203,19 @@ class ImportUtils {
                 : const Value.absent(),
           ));
         }
-        return existing.id;
+        return (id: existing.id, symbol: existing.symbol.trim().toUpperCase());
+      }
+
+      // Smart collectible matching: reuse existing collectible with the same
+      // cardId + grade (or sealed product name) so symbols like PSA_8 vs PSA8
+      // never create duplicate holdings!
+      if (cls == AssetClass.collectible && metadataJson != null) {
+        final idKey = _collectibleIdentityKey(metadataJson);
+        if (idKey != null && collectibleByIdentity.containsKey(idKey)) {
+          final existing = collectibleByIdentity[idKey]!;
+          assetBySym[sym] = existing;
+          return (id: existing.id, symbol: existing.symbol.trim().toUpperCase());
+        }
       }
 
       final id = uuid.v4();
@@ -196,8 +242,12 @@ class ImportUtils {
       final created = await (db.select(db.assets)..where((t) => t.id.equals(id)))
           .getSingle();
       assetBySym[sym] = created;
+      if (cls == AssetClass.collectible) {
+        final idKey = _collectibleIdentityKey(created.sectorWeightsJson);
+        if (idKey != null) collectibleByIdentity[idKey] = created;
+      }
       createdAssets.add(sym);
-      return id;
+      return (id: id, symbol: sym);
     }
 
     // Sort chronologically before inserting
@@ -205,19 +255,21 @@ class ImportUtils {
       ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
 
     for (final row in sorted) {
-      if (skipDuplicates && existingHashes.contains(row.dedupeHash)) {
+      if (skipDuplicates &&
+          !replaceAccountActivities &&
+          existingHashes.contains(row.dedupeHash)) {
         skipped++;
         continue;
       }
 
-      final assetId = await ensureAsset(
+      final assetRef = await ensureAsset(
         row.symbol,
         row.assetName,
         row.assetClass,
         row.currency,
         metadataJson: row.assetMetadataJson,
       );
-      final counterpartyAssetId = await ensureAsset(
+      final counterpartyAssetRef = await ensureAsset(
         row.counterpartySymbol,
         row.counterpartySymbol,
         row.counterpartyAssetClass ?? row.assetClass,
@@ -226,9 +278,8 @@ class ImportUtils {
 
       if (row.marketPrice != null &&
           row.marketPrice! > Decimal.zero &&
-          row.symbol != null &&
-          row.symbol!.trim().isNotEmpty) {
-        final sym = row.symbol!.trim().toUpperCase();
+          assetRef != null) {
+        final sym = assetRef.symbol;
         final priceStr = DecimalUtils.toDbString(
           DecimalUtils.quantize(row.marketPrice!, 2),
         );
@@ -260,8 +311,8 @@ class ImportUtils {
             ActivitiesCompanion.insert(
               id: uuid.v4(),
               accountId: accountId,
-              assetId: Value(assetId),
-              counterpartyAssetId: Value(counterpartyAssetId),
+              assetId: Value(assetRef?.id),
+              counterpartyAssetId: Value(counterpartyAssetRef?.id),
               activityType: row.activityType.dbValue,
               timestamp: row.timestamp,
               quantity: Value(DecimalUtils.toDbString(row.quantity ?? Decimal.zero)),
