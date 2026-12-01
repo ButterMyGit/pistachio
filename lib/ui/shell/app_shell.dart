@@ -3,12 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:pistachio/state/app_providers.dart';
-import 'package:pistachio/theme/cashew_icons.dart';
 import 'package:pistachio/ui/screens/activities_screen.dart';
 import 'package:pistachio/ui/screens/analytics_screen.dart';
 import 'package:pistachio/ui/screens/home_screen.dart';
 import 'package:pistachio/ui/screens/more_screen.dart';
 import 'package:pistachio/ui/screens/onboarding_screen.dart';
+import 'package:pistachio/ui/screens/pin_lock_screen.dart';
 import 'package:pistachio/ui/sheets/quick_entry_sheet.dart';
 
 class AppShell extends ConsumerStatefulWidget {
@@ -49,9 +49,15 @@ class _AppShellState extends ConsumerState<AppShell>
   Future<void> _authenticate() async {
     final auth = LocalAuthentication();
     try {
+      final can =
+          await auth.canCheckBiometrics || await auth.isDeviceSupported();
+      if (!can) return;
       final ok = await auth.authenticate(
         localizedReason: 'Unlock Pistachio Portfolio',
-        options: const AuthenticationOptions(stickyAuth: true),
+        options: const AuthenticationOptions(
+          stickyAuth: true,
+          biometricOnly: true,
+        ),
       );
       if (ok && mounted) setState(() => _unlocked = true);
     } catch (_) {}
@@ -90,31 +96,13 @@ class _AppShellState extends ConsumerState<AppShell>
     }
 
     if (settings.biometricLock && !_unlocked) {
-      return Scaffold(
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CashewIcons.badge(
-                'padlock.png',
-                color: Theme.of(context).colorScheme.primary,
-                size: 76,
-                borderRadius: 24,
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Pistachio is Locked',
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: _authenticate,
-                icon: const Icon(Icons.fingerprint_rounded),
-                label: const Text('Unlock'),
-              ),
-            ],
-          ),
-        ),
+      return PinLockScreen(
+        mode: PinScreenMode.unlock,
+        showBiometricButton: true,
+        onRequestBiometric: _authenticate,
+        onUnlocked: () {
+          if (mounted) setState(() => _unlocked = true);
+        },
       );
     }
 

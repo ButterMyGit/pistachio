@@ -7,8 +7,10 @@ import 'package:pistachio/core/accounting_engine.dart';
 import 'package:pistachio/core/net_worth_engine.dart';
 import 'package:pistachio/data/db/app_database.dart';
 import 'package:pistachio/services/demo_portfolio_service.dart';
+import 'package:pistachio/services/pokemon_card_service.dart';
 import 'package:pistachio/theme/cashew_theme.dart';
 import 'package:pistachio/ui/screens/onboarding_screen.dart';
+import 'package:pistachio/ui/screens/pin_lock_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -96,5 +98,49 @@ void main() {
     await tester.tap(find.text('Skip'));
     await tester.pumpAndSettle();
     expect(finished, isTrue);
+  });
+
+  test('PokemonCardService filters out digital-only TCG Pocket cards', () {
+    expect(PokemonCardService.isDigitalPocketCard('A1-001'), isTrue);
+    expect(PokemonCardService.isDigitalPocketCard('A2b-042'), isTrue);
+    expect(PokemonCardService.isDigitalPocketCard('B2a-010'), isTrue);
+    expect(PokemonCardService.isDigitalPocketCard('P-A-012'), isTrue);
+    expect(
+      PokemonCardService.isDigitalPocketCard(
+        'custom-123',
+        imageUrl: 'https://assets.tcgdex.net/en/tcgp/A1/001',
+      ),
+      isTrue,
+    );
+    expect(PokemonCardService.isDigitalPocketCard('smp-SM241'), isFalse);
+    expect(PokemonCardService.isDigitalPocketCard('sv08-191'), isFalse);
+    expect(PokemonCardService.isDigitalPocketCard('swsh7-215'), isFalse);
+  });
+
+  testWidgets('PinLockScreen renders 10-digit keypad for 4-digit PIN setup',
+      (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: CashewThemeBuilder.build(
+            brightness: Brightness.light,
+            accentColor: PistachioPalettes.pistachioGreen,
+          ),
+          home: const PinLockScreen(mode: PinScreenMode.setup),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Create 4-Digit PIN'), findsOneWidget);
+    for (var d = 0; d <= 9; d++) {
+      expect(find.text('$d'), findsOneWidget);
+    }
+    await tester.tap(find.text('1'));
+    await tester.tap(find.text('2'));
+    await tester.tap(find.text('3'));
+    await tester.tap(find.text('4'));
+    await tester.pumpAndSettle();
+    expect(find.text('Confirm 4-Digit PIN'), findsOneWidget);
   });
 }

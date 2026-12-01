@@ -419,6 +419,17 @@ class PokemonCardService {
         .toList();
   }
 
+  /// Returns true if a TCGdex card belongs to the digital-only **Pokémon TCG Pocket**
+  /// mobile game (`tcgp` series: `A1`, `A1a`, `A2`, `A2a`, `A2b`, `A3`, `B1`, `B2a`, `P-A`, etc.)
+  /// so ONLY physical collectible cards ever appear in search!
+  static bool isDigitalPocketCard(String cardId, {String? imageUrl}) {
+    if (imageUrl != null && imageUrl.toLowerCase().contains('/tcgp/')) {
+      return true;
+    }
+    return RegExp(r'^([AB]\d+[a-z]?|P-[A-Z])-', caseSensitive: false)
+        .hasMatch(cardId.trim());
+  }
+
   /// Fast, zero-config card search combining **TCGdex v2** (name + number like `SM241`)
   /// AND **TCGCSV** (when query mentions a set name like `"Ascended"` → *ME: Ascended Heroes*!).
   Future<List<PokemonCardSearchHit>> searchCards(String query) async {
@@ -445,13 +456,17 @@ class PokemonCardService {
         if (resp.statusCode != 200) return;
         final decoded = jsonDecode(resp.body);
         if (decoded is! List) return;
-        for (final raw in decoded.take(30)) {
+        for (final raw in decoded.take(60)) {
           if (raw is! Map<String, dynamic>) continue;
           final id = (raw['id'] ?? '').toString();
-          if (id.isEmpty || hitsById.containsKey(id)) continue;
+          final imgBase = raw['image']?.toString();
+          if (id.isEmpty ||
+              hitsById.containsKey(id) ||
+              isDigitalPocketCard(id, imageUrl: imgBase)) {
+            continue;
+          }
           final name = (raw['name'] ?? '').toString();
           final localId = (raw['localId'] ?? '').toString();
-          final imgBase = raw['image']?.toString();
           final setPrefix =
               id.contains('-') ? id.split('-').first : '';
           // Fallback to images.pokemontcg.io when TCGdex omits image (fixes SM241!)

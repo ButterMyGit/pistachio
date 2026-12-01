@@ -4,7 +4,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:local_auth/local_auth.dart';
 import 'package:path/path.dart' as p;
 import 'package:pistachio/core/money.dart';
 import 'package:pistachio/services/backup_sync_service.dart';
@@ -14,10 +13,10 @@ import 'package:pistachio/theme/cashew_icons.dart';
 import 'package:pistachio/theme/cashew_theme.dart';
 import 'package:pistachio/ui/screens/import_screen.dart';
 import 'package:pistachio/ui/screens/onboarding_screen.dart';
+import 'package:pistachio/ui/screens/pin_lock_screen.dart';
 import 'package:pistachio/ui/sheets/category_editor_sheet.dart';
 import 'package:pistachio/ui/sheets/manage_accounts_sheet.dart';
 import 'package:pistachio/ui/sheets/pending_actions_sheet.dart';
-import 'package:pistachio/ui/sheets/pokemon_card_sheet.dart';
 import 'package:pistachio/ui/widgets/cashew_cards.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -122,6 +121,96 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
             .showSnackBar(SnackBar(content: Text('Restore failed: $e')));
       }
     }
+  }
+
+  Future<void> _confirmDeleteAllData() async {
+    final pColors = PistachioColors.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete All Data?'),
+        content: const Text(
+          'This permanently erases all accounts, holdings, transactions, tags, and cached prices on this device.\n\nConsider exporting a .sqlite backup first if you might want to restore later.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: pColors.loss),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete Everything'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await DemoPortfolioService.deleteAllDataPermanently(ref);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('All local portfolio data deleted.')),
+      );
+    }
+  }
+
+  Widget _buildBackupActionRow({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+    Color? titleColor,
+  }) {
+    final pColors = PistachioColors.of(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, color: color),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
+                      color: titleColor,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: pColors.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            const Icon(Icons.chevron_right_rounded),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _showHelpSheet() async {
@@ -340,36 +429,7 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 100),
         children: [
-          // 1. Primary Import Card
-          CashewCard(
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const ImportScreen()),
-            ),
-            child: Row(
-              children: [
-                CashewIcons.badge('folder.png',
-                    color: const Color(0xFF42A5F5), size: 44),
-                const SizedBox(width: 12),
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Import Portfolio Data',
-                          style: TextStyle(
-                              fontWeight: FontWeight.w700, fontSize: 15.5)),
-                      Text('Wealthfolio ZIP, Schwab, Robinhood & Kraken',
-                          style: TextStyle(fontSize: 12.5)),
-                    ],
-                  ),
-                ),
-                const Icon(Icons.chevron_right_rounded),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // 2. Compact Manage Accounts Button (keeps More screen clean & concise!)
+          // 1. Compact Manage Accounts Button
           CashewCard(
             onTap: () => showManageAccountsSheet(context),
             child: Row(
@@ -420,39 +480,6 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
               ],
             ),
           ),
-          if (settings.enablePokemonTracking) ...[
-            const SizedBox(height: 12),
-            CashewCard(
-              onTap: () => showAddPokemonCardSheet(context),
-              child: Row(
-                children: [
-                  CashewIcons.badge('gift.png',
-                      color: const Color(0xFFAB47BC), size: 42),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Add Pokémon Card',
-                          style: TextStyle(
-                              fontWeight: FontWeight.w700, fontSize: 15.5),
-                        ),
-                        Text(
-                          'Raw (NM–DMG) & Graded (PSA/CGC/BGS) with 12h cache',
-                          style: TextStyle(
-                              fontSize: 12, color: pColors.textMuted),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Icon(Icons.chevron_right_rounded),
-                ],
-              ),
-            ),
-          ],
           const SizedBox(height: 12),
 
           // 2b. Safe Demo Portfolio Toggle (auto-stashes & restores real portfolio!)
@@ -549,118 +576,46 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
           ),
           const SizedBox(height: 16),
 
-          // 3. Backup & Restore
+          // 3. Backup, Import & Restore (unified consistent icon-badge style)
           const CashewSectionHeader(title: 'Backup & Restore'),
           CashewCard(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             child: Column(
               children: [
-                InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: _restoreLocalSqlite,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .primary
-                                .withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Icon(
-                            Icons.restore_rounded,
-                            color: Theme.of(context).colorScheme.primary,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Text(
-                                'Restore Backup (.sqlite)',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 15,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Load a saved database from Files or cloud storage',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: pColors.textMuted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        const Icon(Icons.chevron_right_rounded),
-                      ],
-                    ),
+                _buildBackupActionRow(
+                  icon: Icons.file_upload_outlined,
+                  color: const Color(0xFF42A5F5),
+                  title: 'Import Portfolio Data',
+                  subtitle: 'Wealthfolio ZIP, Schwab, Robinhood, Kraken & CSV',
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const ImportScreen()),
                   ),
                 ),
                 const Divider(height: 1),
-                InkWell(
-                  borderRadius: BorderRadius.circular(14),
+                _buildBackupActionRow(
+                  icon: Icons.save_alt_rounded,
+                  color: Theme.of(context).colorScheme.primary,
+                  title: 'Export Backup (.sqlite)',
+                  subtitle: 'Save directly to Downloads, Files, or Drive',
                   onTap: _exportSqlite,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .primary
-                                .withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Icon(
-                            Icons.save_alt_rounded,
-                            color: Theme.of(context).colorScheme.primary,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Text(
-                                'Export Backup (.sqlite)',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 15,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Save directly to Downloads, Files, or Drive',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: pColors.textMuted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        const Icon(Icons.chevron_right_rounded),
-                      ],
-                    ),
-                  ),
+                ),
+                const Divider(height: 1),
+                _buildBackupActionRow(
+                  icon: Icons.restore_rounded,
+                  color: Theme.of(context).colorScheme.primary,
+                  title: 'Restore Backup (.sqlite)',
+                  subtitle: 'Load a saved database from Files or cloud storage',
+                  onTap: _restoreLocalSqlite,
+                ),
+                const Divider(height: 1),
+                _buildBackupActionRow(
+                  icon: Icons.delete_forever_outlined,
+                  color: pColors.loss,
+                  title: 'Delete All Data',
+                  titleColor: pColors.loss,
+                  subtitle: 'Permanently wipe all local accounts & transactions',
+                  onTap: _confirmDeleteAllData,
                 ),
               ],
             ),
@@ -739,27 +694,86 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Biometric / PIN Lock'),
+                  title: const Text('App Lock (4-Digit PIN & Biometrics)'),
+                  subtitle: Text(
+                    settings.biometricLock
+                        ? 'Biometrics with 4-digit fallback PIN enabled'
+                        : 'Set a 4-digit fallback PIN to enable app lock',
+                    style: TextStyle(fontSize: 12, color: pColors.textMuted),
+                  ),
                   value: settings.biometricLock,
                   onChanged: (v) async {
+                    final storage = ref.read(secureStorageProvider);
                     if (v) {
-                      final auth = LocalAuthentication();
-                      final can = await auth.canCheckBiometrics ||
-                          await auth.isDeviceSupported();
-                      if (!can && context.mounted) {
+                      final created = await Navigator.of(context).push<bool>(
+                        MaterialPageRoute(
+                          builder: (_) => const PinLockScreen(
+                            mode: PinScreenMode.setup,
+                          ),
+                        ),
+                      );
+                      if (created != true) return;
+                      await ref
+                          .read(appSettingsProvider.notifier)
+                          .update(settings.copyWith(biometricLock: true));
+                      if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
-                              content: Text(
-                                  'No biometric or device PIN enrolled.')),
+                            content: Text(
+                                'App Lock enabled with 4-digit fallback PIN.'),
+                          ),
                         );
-                        return;
                       }
+                    } else {
+                      final hasPin = await PinSecurityService.hasPin(storage);
+                      if (hasPin && context.mounted) {
+                        final verified = await Navigator.of(context).push<bool>(
+                          MaterialPageRoute(
+                            builder: (_) => const PinLockScreen(
+                              mode: PinScreenMode.unlock,
+                              title: 'Verify PIN to Disable',
+                              subtitle: 'Enter your current 4-digit PIN',
+                            ),
+                          ),
+                        );
+                        if (verified != true) return;
+                      }
+                      await PinSecurityService.clearPin(storage);
+                      await ref
+                          .read(appSettingsProvider.notifier)
+                          .update(settings.copyWith(biometricLock: false));
                     }
-                    await ref
-                        .read(appSettingsProvider.notifier)
-                        .update(settings.copyWith(biometricLock: v));
                   },
                 ),
+                if (settings.biometricLock)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    leading: Icon(
+                      Icons.pin_outlined,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    title: const Text(
+                      'Change 4-Digit PIN',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () async {
+                      final ok = await Navigator.of(context).push<bool>(
+                        MaterialPageRoute(
+                          builder: (_) => const PinLockScreen(
+                            mode: PinScreenMode.setup,
+                            title: 'Set New 4-Digit PIN',
+                          ),
+                        ),
+                      );
+                      if (ok == true && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('4-digit PIN updated.')),
+                        );
+                      }
+                    },
+                  ),
               ],
             ),
           ),

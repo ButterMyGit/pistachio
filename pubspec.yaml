@@ -1,7 +1,7 @@
 name: pistachio
 description: A Cashew-inspired personal investment portfolio tracker for Android.
 publish_to: "none"
-version: 1.4.3+14
+version: 1.4.4+15
 
 environment:
   sdk: ">=3.4.0 <4.0.0"

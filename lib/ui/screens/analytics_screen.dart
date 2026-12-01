@@ -190,71 +190,143 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  // Live Value / Invested / Gain strip (shows latest point at rest,
-                  // and updates seamlessly while scrubbing any date on the chart!)
-                  Builder(builder: (_) {
-                    final activePt = scrubbed ??
-                        (series != null && series.points.isNotEmpty
-                            ? series.points.last
-                            : null);
-                    if (activePt == null) {
-                      return Text(
-                        'Hold & drag graph to inspect exact date values',
-                        style:
-                            TextStyle(fontSize: 11.5, color: pColors.textMuted),
-                      );
-                    }
-                    final diff =
-                        activePt.netWorthBase - activePt.netInvestedBase;
-                    final diffPct = activePt.netInvestedBase > Decimal.zero
-                        ? DecimalUtils.percent(diff, activePt.netInvestedBase)
-                        : null;
-                    final diffColor =
-                        diff >= Decimal.zero ? pColors.gain : pColors.loss;
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Wrap(
-                          spacing: 12,
-                          runSpacing: 4,
-                          children: [
-                            Text(
-                              'Value: ${DecimalUtils.formatCurrency(activePt.netWorthBase, settings.baseCurrency, privacyMode: settings.privacyMode)}',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12.5,
-                                color: pColors.gain,
-                              ),
-                            ),
-                            Text(
-                              'Invested: ${DecimalUtils.formatCurrency(activePt.netInvestedBase, settings.baseCurrency, privacyMode: settings.privacyMode)}',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12.5,
-                                color: pColors.upcoming,
-                              ),
-                            ),
-                            Text(
-                              'Gain: ${DecimalUtils.formatCurrency(diff, settings.baseCurrency, showSign: true, privacyMode: settings.privacyMode)}${diffPct != null ? ' (${DecimalUtils.formatPercent(diffPct)})' : ''}',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12.5,
-                                color: diffColor,
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (scrubbed == null) ...[
-                          const SizedBox(height: 3),
-                          Text(
-                            'Hold & drag graph to inspect any date',
+                  // Fixed-height 3-column Value / Invested / Gain strip so pressing &
+                  // dragging on the chart NEVER shifts the chart vertically under your finger!
+                  SizedBox(
+                    height: 36,
+                    child: Builder(builder: (_) {
+                      if (series == null || series.points.isEmpty) {
+                        return Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            'Hold & drag graph to inspect dates',
                             style: TextStyle(
-                                fontSize: 11, color: pColors.textMuted),
+                                fontSize: 11.5, color: pColors.textMuted),
+                          ),
+                        );
+                      }
+
+                      final bool isScrubbing = scrubbed != null;
+                      final bool isAll = selectedRange == NetWorthRange.all;
+
+                      final String valTitle;
+                      final Decimal valNum;
+                      final bool valSign;
+
+                      final String invTitle;
+                      final Decimal invNum;
+                      final bool invSign;
+
+                      final Decimal gainNum;
+                      final Decimal? gainPct;
+
+                      if (isScrubbing) {
+                        valTitle = 'Value';
+                        valNum = scrubbed.netWorthBase;
+                        valSign = false;
+                        invTitle = 'Invested';
+                        invNum = scrubbed.netInvestedBase;
+                        invSign = false;
+                        gainNum =
+                            scrubbed.netWorthBase - scrubbed.netInvestedBase;
+                        gainPct = scrubbed.netInvestedBase > Decimal.zero
+                            ? DecimalUtils.percent(
+                                gainNum, scrubbed.netInvestedBase)
+                            : null;
+                      } else if (isAll) {
+                        final endPt = series.points.last;
+                        valTitle = 'Value';
+                        valNum = endPt.netWorthBase;
+                        valSign = false;
+                        invTitle = 'Invested';
+                        invNum = endPt.netInvestedBase;
+                        invSign = false;
+                        gainNum = endPt.netWorthBase - endPt.netInvestedBase;
+                        gainPct = endPt.netInvestedBase > Decimal.zero
+                            ? DecimalUtils.percent(gainNum, endPt.netInvestedBase)
+                            : null;
+                      } else {
+                        valTitle = '${selectedRange.label} Value';
+                        valNum = series.netWorthChangeBase;
+                        valSign = true;
+                        invTitle = '${selectedRange.label} Invested';
+                        invNum = series.netDepositsBase;
+                        invSign = true;
+                        gainNum = series.periodChangeBase;
+                        gainPct = series.twrPercent;
+                      }
+
+                      final gainColor =
+                          gainNum >= Decimal.zero ? pColors.gain : pColors.loss;
+
+                      Widget col(String label, String text, Color color) =>
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  label,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: pColors.textMuted,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    text,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13,
+                                      color: color,
+                                    ),
+                                    maxLines: 1,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+
+                      return Row(
+                        children: [
+                          col(
+                            valTitle,
+                            DecimalUtils.formatCurrency(
+                              valNum,
+                              settings.baseCurrency,
+                              showSign: valSign,
+                              privacyMode: settings.privacyMode,
+                            ),
+                            pColors.gain,
+                          ),
+                          const SizedBox(width: 8),
+                          col(
+                            invTitle,
+                            DecimalUtils.formatCurrency(
+                              invNum,
+                              settings.baseCurrency,
+                              showSign: invSign,
+                              privacyMode: settings.privacyMode,
+                            ),
+                            pColors.upcoming,
+                          ),
+                          const SizedBox(width: 8),
+                          col(
+                            isScrubbing
+                                ? 'Gain'
+                                : (isAll ? 'Total Gain' : '${selectedRange.label} Gain'),
+                            '${DecimalUtils.formatCurrency(gainNum, settings.baseCurrency, showSign: true, privacyMode: settings.privacyMode)}${gainPct != null ? ' (${DecimalUtils.formatPercent(gainPct)})' : ''}',
+                            gainColor,
                           ),
                         ],
-                      ],
-                    );
-                  }),
+                      );
+                    }),
+                  ),
                   const SizedBox(height: 12),
                   SizedBox(
                     height: 195,

@@ -99,6 +99,28 @@ class DemoPortfolioService {
     return restoredReal;
   }
 
+  /// Permanently deletes all portfolio data (including any stashed real DB
+  /// created while in Demo Mode) and resets Demo Mode state cleanly.
+  static Future<void> deleteAllDataPermanently(WidgetRef ref) async {
+    final db = ref.read(databaseProvider);
+    final settings = ref.read(appSettingsProvider);
+    await wipeAllData(db);
+    try {
+      final stash = await _getStashFile();
+      if (await stash.exists()) await stash.delete();
+    } catch (_) {}
+    await ref.read(appSettingsProvider.notifier).update(
+          settings.copyWith(
+            isDemoMode: false,
+            hadRealDataBeforeDemo: false,
+            clearDefaultAccount: true,
+          ),
+        );
+    ref.invalidate(netWorthSeriesProvider);
+    ref.invalidate(accountNetWorthSeriesProvider);
+    ref.invalidate(assetComparisonProvider);
+  }
+
   /// Clears all user tables while preserving the built-in precious metal assets.
   static Future<void> wipeAllData(AppDatabase db) async {
     await db.transaction(() async {

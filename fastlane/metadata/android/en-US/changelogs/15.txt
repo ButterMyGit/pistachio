@@ -1,0 +1,5 @@
+- Added 4-digit fallback PIN setup & 10-digit unlock keypad for Biometric App Lock (plus Change PIN)
+- Fixed Historical Net Worth scrubbing layout shift (fixed-height strip) and made Value/Invested/Gain timeframe-aware
+- Moved Import Portfolio Data under Backup & Restore with matching styling and added Delete All Data with confirmation
+- Removed misplaced Add Pokémon Card button from More screen (kept inside Collectibles accounts)
+- Filtered out non-physical Pokémon TCG Pocket digital cards from card search
