@@ -45,7 +45,7 @@ Pistachio combines the warm, tactile Material You feel of [Cashew](https://githu
   - Customizable Home & Analytics section ordering.
 - **Brokerage & Exchange Importers**: Wealthfolio ZIP, Charles Schwab CSV, Robinhood Activity CSV, Kraken Ledgers/Trades CSV (with multi-leg `refid` pairing), and Generic CSV column mapper with SHA-256 deduplication.
 - **Zero-Config Free Market Feeds**: Yahoo Finance, Kraken, ECB (Frankfurter) historical & live FX, Gold-API spot prices, plus automatic ex-dividend & split detection.
-- **Portable Backups**: Export/restore consistent `.sqlite` snapshots, export human-readable JSON, or optionally sync to your personal Google Drive `appDataFolder`.
+- **Portable Backups**: Export/restore consistent `.sqlite` snapshots (save locally or share directly to Drive, Nextcloud, Proton Drive, or Syncthing) and export human-readable JSON — 100% pure FOSS with zero proprietary Google Play Services SDKs.
 
 ---
 
@@ -62,6 +62,11 @@ Pistachio combines the warm, tactile Material You feel of [Cashew](https://githu
 ### Option 2: Direct APK Download
 Download the latest `Pistachio-vX.Y.Z-arm64.apk` from the [GitHub Releases](https://github.com/ButterMyGit/pistachio/releases) page and install it on Android.
 
+**Release Signing Certificate (SHA-256):**
+```text
+87:74:0B:EA:D5:86:D2:85:BD:92:AC:6C:67:32:6D:8C:FD:4E:F4:24:52:79:DC:E0:EA:F6:A1:C9:A7:C3:D1:1F
+```
+
 ---
 
 ## Building from Source
@@ -73,12 +78,6 @@ flutter pub get
 flutter test
 flutter build apk --release --target-platform android-arm64
 ```
-
-### Optional: Google Drive Backup Sync
-If you compile your own APK and want optional Google Drive `appDataFolder` backup sync:
-1. Create a project in [Google Cloud Console](https://console.cloud.google.com/) and enable the **Google Drive API**.
-2. Create an **Android OAuth 2.0 Client ID** for package `com.pistachio.portfolio` with your signing key's SHA-1 fingerprint.
-3. Configure the OAuth consent screen and add your Google account as a test user.
 
 ---
 

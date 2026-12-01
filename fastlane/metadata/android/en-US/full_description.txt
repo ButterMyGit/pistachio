@@ -1,0 +1,12 @@
+Pistachio is a 100% local-first, open-source investment portfolio tracker for Android with zero accounts, zero subscriptions, zero telemetry, and zero proprietary Google Play Services.
+
+Key features:
+- Exact-decimal double-entry ledger stored locally in SQLite (FIFO, Average Cost, Specific Lot)
+- Multi-asset & multi-currency support: stocks, ETFs, crypto, physical precious metals (weight, purity/karat, spot melt value & premium), cash, and optional collectibles
+- Built-in Demo Portfolio mode with 14 months of offline price history so you can explore charts before importing your own data
+- Interactive historical Net Worth vs. Net Invested charts with press-and-drag scrubbing, market-only TWR, and XIRR
+- Searchable head-to-head Asset Performance Comparison across up to 6 holdings
+- Portfolio Breakdown donut by Asset Class, ETF look-through GICS Sectors, Account, Currency, and custom Tags
+- Importers for Wealthfolio ZIP, Charles Schwab CSV, Robinhood CSV, Kraken CSV, and Generic CSV with SHA-256 deduplication
+- Portable SQLite & JSON backup/restore via Android's native file picker and share sheet
+- Privacy Blur Mode and optional Biometric / PIN lock

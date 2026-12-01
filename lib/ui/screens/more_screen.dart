@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:pistachio/core/money.dart';
 import 'package:pistachio/services/backup_sync_service.dart';
@@ -78,89 +77,6 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Restore failed: $e')));
       }
-    }
-  }
-
-  Future<void> _uploadGoogleDrive() async {
-    setState(() => _syncBusy = true);
-    try {
-      final info = await BackupSyncService.uploadBackupToGoogleDrive(
-        ref.read(databaseProvider),
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Uploaded to Google Drive: ${info.name}')),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Google Drive sync error (configure Android OAuth SHA-1 in Google Cloud): $e',
-            ),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _syncBusy = false);
-    }
-  }
-
-  Future<void> _restoreGoogleDrive() async {
-    setState(() => _syncBusy = true);
-    try {
-      final backups = await BackupSyncService.listGoogleDriveBackups();
-      if (!mounted) return;
-      if (backups.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No Pistachio backups found on Google Drive.')),
-        );
-        return;
-      }
-      final chosen = await showModalBottomSheet<DriveBackupInfo>(
-        context: context,
-        builder: (ctx) => ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.all(16),
-          children: [
-            const Text('Choose Google Drive Backup',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 10),
-            for (final b in backups)
-              ListTile(
-                leading: const Icon(Icons.cloud_download_rounded),
-                title: Text(b.name),
-                subtitle: Text(
-                  b.modifiedTime != null
-                      ? DateFormat('MMM d, yyyy HH:mm').format(b.modifiedTime!.toLocal())
-                      : '',
-                ),
-                onTap: () => Navigator.pop(ctx, b),
-              ),
-          ],
-        ),
-      );
-      if (chosen != null) {
-        await BackupSyncService.restoreGoogleDriveBackup(
-          db: ref.read(databaseProvider),
-          fileId: chosen.fileId,
-        );
-        await ref.read(databaseProvider.notifier).reopen();
-        ref.invalidate(netWorthSeriesProvider);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Restored from Google Drive!')),
-          );
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Google Drive error: $e')));
-      }
-    } finally {
-      if (mounted) setState(() => _syncBusy = false);
     }
   }
 
@@ -499,34 +415,18 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.restore_rounded),
                   title: const Text('Restore Pistachio Backup (.sqlite)'),
-                  subtitle: const Text('Load a ready-made or saved database'),
+                  subtitle: const Text(
+                      'Load a saved database from local files or cloud storage'),
                   onTap: _restoreLocalSqlite,
                 ),
+                const Divider(height: 1),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.save_alt_rounded),
-                  title: const Text('Export Local Backup (.sqlite)'),
+                  title: const Text('Export Backup (.sqlite)'),
+                  subtitle: const Text(
+                      'Save locally or share to Drive, Nextcloud, or Syncthing'),
                   onTap: _exportSqlite,
-                ),
-                const Divider(),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.cloud_upload_rounded),
-                  title: const Text('Backup to Google Drive'),
-                  trailing: _syncBusy
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : null,
-                  onTap: _syncBusy ? null : _uploadGoogleDrive,
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.cloud_download_rounded),
-                  title: const Text('Restore from Google Drive'),
-                  onTap: _syncBusy ? null : _restoreGoogleDrive,
                 ),
               ],
             ),

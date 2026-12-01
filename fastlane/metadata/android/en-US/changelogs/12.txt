@@ -1,0 +1,5 @@
+- Pure FOSS Android release with permanent release signing key and zero proprietary Google Play Services
+- Built-in Demo Portfolio mode (safely stashes and restores your real portfolio)
+- Skippable animated first-run Welcome Setup with base currency and theme picker
+- Searchable Asset Performance Comparison picker and cleaner collectible transaction display
+- Disabled Android Auto Backup (allowBackup=false) so uninstalling cleanly removes local data
