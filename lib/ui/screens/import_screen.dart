@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:pistachio/core/money.dart';
+import 'package:pistachio/data/models/enums.dart';
 import 'package:pistachio/services/importers/csv_importers.dart';
 import 'package:pistachio/services/importers/import_models.dart';
 import 'package:pistachio/services/importers/kraken_api_service.dart';
@@ -32,11 +33,15 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
   int _dateCol = 0;
   int _typeCol = 1;
   int? _symbolCol;
+  int? _nameCol;
   int? _qtyCol;
   int? _priceCol;
   int? _amtCol;
   int? _curCol;
   int? _feeCol;
+  int? _notesCol;
+  int? _marketPriceCol;
+  int? _metadataCol;
   bool _busy = false;
 
   final _krakenKeyCtrl = TextEditingController();
@@ -167,15 +172,43 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
 
       if (detected == ImportSource.genericCsv) {
         final headers = CsvImporters.extractHeaders(content);
+        final lower = headers.map((h) => h.trim().toLowerCase()).toList();
+        int? findCol(List<String> exact, [List<String> contains = const []]) {
+          for (final e in exact) {
+            final idx = lower.indexOf(e);
+            if (idx != -1) return idx;
+          }
+          for (final c in contains) {
+            final idx = lower.indexWhere((h) => h.contains(c));
+            if (idx != -1) return idx;
+          }
+          return null;
+        }
+
         setState(() {
           _rawGenericCsv = content;
           _genericHeaders = headers;
-          _dateCol = 0;
-          _typeCol = headers.length > 1 ? 1 : 0;
-          _symbolCol = headers.length > 2 ? 2 : null;
-          _qtyCol = headers.length > 3 ? 3 : null;
-          _priceCol = headers.length > 4 ? 4 : null;
-          _amtCol = headers.length > 5 ? 5 : null;
+          _dateCol = findCol(['date', 'timestamp', 'time'], ['date']) ?? 0;
+          _typeCol = findCol(['type', 'activity', 'action', 'activity_type'],
+                  ['type', 'action']) ??
+              (headers.length > 1 ? 1 : 0);
+          _symbolCol = findCol(['symbol', 'ticker'], ['symbol', 'ticker']) ??
+              (headers.length > 2 ? 2 : null);
+          _nameCol = findCol(['name', 'asset_name', 'asset', 'title'], ['name']);
+          _qtyCol = findCol(['quantity', 'qty', 'shares'], ['qty', 'quant']) ??
+              (headers.length > 3 ? 3 : null);
+          _priceCol = findCol(['unit_price', 'unit price', 'price'], ['price']);
+          _amtCol = findCol(['amount', 'total', 'cash_amount', 'cash amount'],
+              ['amount', 'total']);
+          _curCol = findCol(['currency', 'cur'], ['curr']);
+          _feeCol = findCol(['fee', 'fees', 'commission'], ['fee']);
+          _notesCol =
+              findCol(['notes', 'note', 'memo', 'description'], ['note', 'memo']);
+          _marketPriceCol = findCol(
+            ['market_price', 'market price', 'market_value', 'market value'],
+            ['market'],
+          );
+          _metadataCol = findCol(['metadata', 'meta', 'metadata_json'], ['meta']);
           _preview = null;
           _wfPreview = null;
         });
@@ -205,7 +238,22 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
 
   Future<void> _applyGenericMapping() async {
     if (_rawGenericCsv == null || _selectedAccountId == null) return;
-    final existingHashes = await ref.read(databaseProvider).getAllDedupeHashes();
+    final db = ref.read(databaseProvider);
+    final existingHashes = await db.getAllDedupeHashes();
+    final accounts = ref.read(accountsStreamProvider).valueOrNull ?? [];
+    final targetAcct =
+        accounts.where((a) => a.id == _selectedAccountId).firstOrNull;
+    final inferredClass = switch (targetAcct != null
+        ? AccountType.fromDb(targetAcct.accountType)
+        : AccountType.brokerage) {
+      AccountType.collectiblesBinder => AssetClass.collectible,
+      AccountType.cryptoExchange ||
+      AccountType.selfCustodyWallet =>
+        AssetClass.digitalAsset,
+      AccountType.physicalVault => AssetClass.preciousMetal,
+      AccountType.cashHysa => AssetClass.cash,
+      _ => AssetClass.equity,
+    };
     final parsed = CsvImporters.parseGenericCsv(
       csvContent: _rawGenericCsv!,
       accountId: _selectedAccountId!,
@@ -214,12 +262,17 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
         dateCol: _dateCol,
         typeCol: _typeCol,
         symbolCol: _symbolCol,
+        nameCol: _nameCol,
         quantityCol: _qtyCol,
         priceCol: _priceCol,
         amountCol: _amtCol,
         currencyCol: _curCol,
         feeCol: _feeCol,
+        notesCol: _notesCol,
+        marketPriceCol: _marketPriceCol,
+        metadataCol: _metadataCol,
         defaultCurrency: ref.read(appSettingsProvider).baseCurrency,
+        defaultAssetClass: inferredClass,
       ),
     );
     setState(() => _preview = parsed);
@@ -552,6 +605,10 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                   _colDropdown('Fee Column', _feeCol,
                       (v) => setState(() => _feeCol = v),
                       nullable: true),
+                  const SizedBox(height: 8),
+                  _colDropdown('Notes Column', _notesCol,
+                      (v) => setState(() => _notesCol = v),
+                      nullable: true),
                   const SizedBox(height: 12),
                   SizedBox(
                     width: double.infinity,
@@ -602,7 +659,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       title: Text(
-                        '${row.activityType.label}${row.symbol != null ? ' ${row.symbol}' : ''}',
+                        '${row.activityType.label}${(row.assetName ?? row.symbol) != null ? ' · ${row.assetName ?? row.symbol}' : ''}',
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                       subtitle: Text(

@@ -31,6 +31,8 @@ class ParsedImportRow {
     this.symbol,
     this.assetName,
     this.assetClass = AssetClass.equity,
+    this.assetMetadataJson,
+    this.marketPrice,
     this.counterpartySymbol,
     this.counterpartyAssetClass,
     this.quantity,
@@ -50,6 +52,8 @@ class ParsedImportRow {
   final String? symbol;
   final String? assetName;
   final AssetClass assetClass;
+  final String? assetMetadataJson;
+  final Decimal? marketPrice;
   final String? counterpartySymbol;
   final AssetClass? counterpartyAssetClass;
   final Decimal? quantity;
@@ -146,11 +150,27 @@ class ImportUtils {
       String? symbol,
       String? name,
       AssetClass cls,
-      String currency,
-    ) async {
+      String currency, {
+      String? metadataJson,
+    }) async {
       if (symbol == null || symbol.trim().isEmpty) return null;
       final sym = symbol.trim().toUpperCase();
-      if (assetBySym.containsKey(sym)) return assetBySym[sym]!.id;
+      if (assetBySym.containsKey(sym)) {
+        final existing = assetBySym[sym]!;
+        if (metadataJson != null &&
+            metadataJson.trim().isNotEmpty &&
+            (existing.sectorWeightsJson == null ||
+                existing.sectorWeightsJson!.trim().isEmpty)) {
+          await (db.update(db.assets)..where((t) => t.id.equals(existing.id)))
+              .write(AssetsCompanion(
+            sectorWeightsJson: Value(metadataJson.trim()),
+            name: (name != null && name.trim().isNotEmpty)
+                ? Value(name.trim())
+                : const Value.absent(),
+          ));
+        }
+        return existing.id;
+      }
 
       final id = uuid.v4();
       final subType = switch (cls) {
@@ -167,6 +187,10 @@ class ImportUtils {
         assetClass: cls.dbValue,
         subType: Value(subType),
         currency: Value(currency.toUpperCase()),
+        sectorWeightsJson:
+            (metadataJson != null && metadataJson.trim().isNotEmpty)
+                ? Value(metadataJson.trim())
+                : const Value.absent(),
       );
       await db.into(db.assets).insert(companion);
       final created = await (db.select(db.assets)..where((t) => t.id.equals(id)))
@@ -191,6 +215,7 @@ class ImportUtils {
         row.assetName,
         row.assetClass,
         row.currency,
+        metadataJson: row.assetMetadataJson,
       );
       final counterpartyAssetId = await ensureAsset(
         row.counterpartySymbol,
@@ -198,6 +223,27 @@ class ImportUtils {
         row.counterpartyAssetClass ?? row.assetClass,
         row.counterpartyCurrency ?? row.currency,
       );
+
+      if (row.marketPrice != null &&
+          row.marketPrice! > Decimal.zero &&
+          row.symbol != null &&
+          row.symbol!.trim().isNotEmpty) {
+        final sym = row.symbol!.trim().toUpperCase();
+        final priceStr = DecimalUtils.toDbString(
+          DecimalUtils.quantize(row.marketPrice!, 2),
+        );
+        final curUp = row.currency.trim().toUpperCase();
+        await db.into(db.priceQuotes).insertOnConflictUpdate(
+              PriceQuotesCompanion.insert(
+                symbol: sym,
+                price: priceStr,
+                previousClose: Value(priceStr),
+                currency: Value(curUp),
+                source: const Value('manual_curve'),
+                updatedAt: Value(DateTime.now()),
+              ),
+            );
+      }
 
       final cur = row.currency.trim().toUpperCase();
       final cashQuant = row.cashAmount != null

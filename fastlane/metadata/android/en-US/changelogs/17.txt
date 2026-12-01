@@ -1,0 +1,2 @@
+- Smart Generic CSV Importer: auto-maps column headers (Date, Type, Symbol, Name, Quantity, Unit Price, Amount, Currency, Fee, Notes, Market Price, Metadata), automatically assigns the target account's Asset Class (Collectibles, Crypto, Metals, Cash, or Equities), preserves transaction notes, and seeds manual_curve market prices & collectible metadata on import
+- Fixed same-day deduplication in Generic CSV so identical-amount same-day events import cleanly while re-imports still skip duplicates

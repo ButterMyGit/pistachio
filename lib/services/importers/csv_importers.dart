@@ -9,6 +9,7 @@ class GenericCsvMapping {
     required this.dateCol,
     required this.typeCol,
     this.symbolCol,
+    this.nameCol,
     this.quantityCol,
     this.priceCol,
     this.amountCol,
@@ -16,6 +17,8 @@ class GenericCsvMapping {
     this.feeCol,
     this.taxCol,
     this.notesCol,
+    this.marketPriceCol,
+    this.metadataCol,
     this.defaultCurrency = 'USD',
     this.defaultAssetClass = AssetClass.equity,
   });
@@ -23,6 +26,7 @@ class GenericCsvMapping {
   final int dateCol;
   final int typeCol;
   final int? symbolCol;
+  final int? nameCol;
   final int? quantityCol;
   final int? priceCol;
   final int? amountCol;
@@ -30,6 +34,8 @@ class GenericCsvMapping {
   final int? feeCol;
   final int? taxCol;
   final int? notesCol;
+  final int? marketPriceCol;
+  final int? metadataCol;
   final String defaultCurrency;
   final AssetClass defaultAssetClass;
 }
@@ -1084,6 +1090,7 @@ class CsvImporters {
     final table = _decodeCsv(csvContent);
     final rows = <ParsedImportRow>[];
     final warnings = <String>[];
+    final rowOccurrence = <String, int>{};
 
     for (var i = 1; i < table.length; i++) {
       final r = table[i];
@@ -1098,6 +1105,8 @@ class CsvImporters {
       final type = _guessActivityType(typeRaw);
       final symbol =
           mapping.symbolCol != null ? _cell(r, mapping.symbolCol!).toUpperCase() : '';
+      final assetName =
+          mapping.nameCol != null ? _cell(r, mapping.nameCol!).trim() : '';
       final qty = mapping.quantityCol != null
           ? DecimalUtils.parse(_cell(r, mapping.quantityCol!)).abs()
           : Decimal.zero;
@@ -1118,6 +1127,20 @@ class CsvImporters {
           ? DecimalUtils.parse(_cell(r, mapping.taxCol!)).abs()
           : Decimal.zero;
       final notes = mapping.notesCol != null ? _cell(r, mapping.notesCol!) : '';
+      final mktPriceRaw = mapping.marketPriceCol != null
+          ? _cell(r, mapping.marketPriceCol!)
+          : '';
+      final mktPrice = mktPriceRaw.isNotEmpty
+          ? DecimalUtils.tryParse(mktPriceRaw)?.abs()
+          : null;
+      final metadataJson = mapping.metadataCol != null
+          ? _cell(r, mapping.metadataCol!).trim()
+          : '';
+
+      final baseSig =
+          '${ts.toUtc().toIso8601String().substring(0, 10)}|${type.dbValue}|$symbol|$qty|$amt|$cur';
+      final occ = (rowOccurrence[baseSig] ?? 0) + 1;
+      rowOccurrence[baseSig] = occ;
 
       final hash = ImportUtils.computeDedupeHash(
         source: ImportSource.genericCsv.dbValue,
@@ -1128,15 +1151,26 @@ class CsvImporters {
         quantity: qty,
         cashAmount: amt,
         currency: cur,
+        externalRef: occ > 1 ? '$baseSig#$occ' : null,
       );
+
+      final resolvedClass = symbol.startsWith('PKM:')
+          ? AssetClass.collectible
+          : mapping.defaultAssetClass;
 
       rows.add(
         ParsedImportRow(
           timestamp: ts,
           activityType: type,
           symbol: symbol.isEmpty ? null : symbol,
-          assetName: symbol.isEmpty ? null : symbol,
-          assetClass: mapping.defaultAssetClass,
+          assetName: assetName.isNotEmpty
+              ? assetName
+              : (symbol.isEmpty ? null : symbol),
+          assetClass: resolvedClass,
+          assetMetadataJson: metadataJson.isNotEmpty ? metadataJson : null,
+          marketPrice: (mktPrice != null && mktPrice > Decimal.zero)
+              ? mktPrice
+              : null,
           quantity: qty,
           unitPrice: price,
           cashAmount: DecimalUtils.quantizeCash(amt, cur),
