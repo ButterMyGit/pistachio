@@ -9,7 +9,7 @@
     <img src="https://img.shields.io/badge/Platform-Android-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android" />
     <img src="https://img.shields.io/badge/Storage-Local%20SQLite-003B57?style=for-the-badge&logo=sqlite&logoColor=white" alt="Local SQLite" />
     <img src="https://img.shields.io/badge/Telemetry-Zero-26A69A?style=for-the-badge" alt="Zero Telemetry" />
-    <a href="https://github.com/ImranR98/Obtainium"><img src="https://img.shields.io/badge/Obtainium-Ready-5C6BC0?style=for-the-badge" alt="Obtainium Ready" /></a>
+    <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.pistachio.portfolio%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FButterMyGit%2Fpistachio%22%2C%22author%22%3A%22ButterMyGit%22%2C%22name%22%3A%22Pistachio%22%7D"><img src="https://img.shields.io/badge/Obtainium-Ready-5C6BC0?style=for-the-badge" alt="Obtainium Ready" /></a>
     <a href="NOTICE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge" alt="License GPL-3.0" /></a>
   </p>
 </div>
@@ -20,15 +20,18 @@ Pistachio combines the warm, tactile Material You feel of [Cashew](https://githu
 
 ## Screenshots
 
-<!-- Drop your Demo Mode screenshots into docs/screenshots/ and uncomment below!
 <p align="center">
-  <img src="docs/screenshots/home.png" width="22%" alt="Home" />
-  <img src="docs/screenshots/analytics.png" width="22%" alt="Analytics" />
-  <img src="docs/screenshots/transactions.png" width="22%" alt="Transactions" />
-  <img src="docs/screenshots/account.png" width="22%" alt="Account Detail" />
+  <img src="docs/screenshots/1_home.jpg" width="30%" alt="Home & Net Worth" />
+  <img src="docs/screenshots/2_asset_classes.jpg" width="30%" alt="Asset Classes & Recent Transactions" />
+  <img src="docs/screenshots/3_analytics_networth.jpg" width="30%" alt="Historical Net Worth & Metrics" />
 </p>
--->
-*Screenshots coming soon — try the built-in **Demo Portfolio** on first launch or under **More → Try Demo Portfolio** to explore live charts offline.*
+<p align="center">
+  <img src="docs/screenshots/4_compare_assets.jpg" width="30%" alt="Compare Asset Performance" />
+  <img src="docs/screenshots/5_portfolio_breakdown.jpg" width="30%" alt="Portfolio Breakdown & ETF Look-Through Sectors" />
+  <img src="docs/screenshots/6_transactions.jpg" width="30%" alt="Monthly Transactions Ledger" />
+</p>
+
+<p align="center"><em>Captured in AMOLED Dark Mode using the built-in offline <strong>Demo Portfolio</strong> (More → Try Demo Portfolio).</em></p>
 
 ---
 
@@ -52,12 +55,12 @@ Pistachio combines the warm, tactile Material You feel of [Cashew](https://githu
 ## Installation
 
 ### Option 1: Obtainium (Recommended for Auto-Updates)
-1. Install [Obtainium](https://github.com/ImranR98/Obtainium).
-2. Tap **Add App** and paste:
-   ```text
-   https://github.com/ButterMyGit/pistachio
-   ```
-3. Tap **Add** → **Install**. Obtainium will automatically track new GitHub Releases and verify APK updates.
+
+<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.pistachio.portfolio%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FButterMyGit%2Fpistachio%22%2C%22author%22%3A%22ButterMyGit%22%2C%22name%22%3A%22Pistachio%22%7D">
+  <img src="docs/badge_obtainium.png" alt="Get it on Obtainium" height="54" />
+</a>
+
+Or add manually in [Obtainium](https://github.com/ImranR98/Obtainium): tap **Add App**, paste `https://github.com/ButterMyGit/pistachio`, and tap **Add** → **Install**. Obtainium automatically tracks new signed GitHub Releases and verifies APK updates.
 
 ### Option 2: Direct APK Download
 Download the latest `Pistachio-vX.Y.Z-arm64.apk` from the [GitHub Releases](https://github.com/ButterMyGit/pistachio/releases) page and install it on Android.
