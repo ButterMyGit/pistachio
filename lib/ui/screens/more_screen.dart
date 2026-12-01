@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_auth/local_auth.dart';
+import 'package:path/path.dart' as p;
 import 'package:pistachio/core/money.dart';
 import 'package:pistachio/services/backup_sync_service.dart';
 import 'package:pistachio/services/demo_portfolio_service.dart';
@@ -35,7 +36,28 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
       final file = await BackupSyncService.exportLocalSqliteBackup(
         ref.read(databaseProvider),
       );
-      await Share.shareXFiles([XFile(file.path)], text: 'Pistachio SQLite Backup');
+      final bytes = await file.readAsBytes();
+      final fileName = p.basename(file.path);
+      final savedPath = await FilePicker.platform.saveFile(
+        dialogTitle: 'Save Pistachio Backup',
+        fileName: fileName,
+        bytes: bytes,
+      );
+      if (!mounted) return;
+      if (savedPath != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Saved $fileName'),
+            action: SnackBarAction(
+              label: 'Share',
+              onPressed: () => Share.shareXFiles(
+                [XFile(file.path)],
+                text: 'Pistachio SQLite Backup',
+              ),
+            ),
+          ),
+        );
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -49,7 +71,28 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
       final file = await BackupSyncService.exportJsonSnapshot(
         ref.read(databaseProvider),
       );
-      await Share.shareXFiles([XFile(file.path)], text: 'Pistachio JSON Export');
+      final bytes = await file.readAsBytes();
+      final fileName = p.basename(file.path);
+      final savedPath = await FilePicker.platform.saveFile(
+        dialogTitle: 'Save Pistachio JSON Export',
+        fileName: fileName,
+        bytes: bytes,
+      );
+      if (!mounted) return;
+      if (savedPath != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Saved $fileName'),
+            action: SnackBarAction(
+              label: 'Share',
+              onPressed: () => Share.shareXFiles(
+                [XFile(file.path)],
+                text: 'Pistachio JSON Export',
+              ),
+            ),
+          ),
+        );
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -509,24 +552,115 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
           // 3. Backup & Restore
           const CashewSectionHeader(title: 'Backup & Restore'),
           CashewCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             child: Column(
               children: [
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.restore_rounded),
-                  title: const Text('Restore Pistachio Backup (.sqlite)'),
-                  subtitle: const Text(
-                      'Load a saved database from local files or cloud storage'),
+                InkWell(
+                  borderRadius: BorderRadius.circular(14),
                   onTap: _restoreLocalSqlite,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .primary
+                                .withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(
+                            Icons.restore_rounded,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Text(
+                                'Restore Backup (.sqlite)',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Load a saved database from Files or cloud storage',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: pColors.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Icon(Icons.chevron_right_rounded),
+                      ],
+                    ),
+                  ),
                 ),
                 const Divider(height: 1),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.save_alt_rounded),
-                  title: const Text('Export Backup (.sqlite)'),
-                  subtitle: const Text(
-                      'Save locally or share to Drive, Nextcloud, or Syncthing'),
+                InkWell(
+                  borderRadius: BorderRadius.circular(14),
                   onTap: _exportSqlite,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .primary
+                                .withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(
+                            Icons.save_alt_rounded,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Text(
+                                'Export Backup (.sqlite)',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Save directly to Downloads, Files, or Drive',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: pColors.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Icon(Icons.chevron_right_rounded),
+                      ],
+                    ),
+                  ),
                 ),
               ],
             ),

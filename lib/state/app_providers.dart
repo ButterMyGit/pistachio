@@ -408,8 +408,13 @@ final accountNetWorthSeriesProvider = FutureProvider.family<
 });
 
 class RefreshState {
-  const RefreshState({this.isRefreshing = false, this.statusMessage});
+  const RefreshState({
+    this.isRefreshing = false,
+    this.isFromPull = false,
+    this.statusMessage,
+  });
   final bool isRefreshing;
+  final bool isFromPull;
   final String? statusMessage;
 }
 
@@ -417,9 +422,13 @@ class MarketRefreshNotifier extends StateNotifier<RefreshState> {
   MarketRefreshNotifier(this.ref) : super(const RefreshState());
   final Ref ref;
 
-  Future<String> refreshAll() async {
+  Future<String> refreshAll({bool fromPull = false}) async {
     if (state.isRefreshing) return 'Already refreshing...';
-    state = const RefreshState(isRefreshing: true, statusMessage: 'Updating prices & FX...');
+    state = RefreshState(
+      isRefreshing: true,
+      isFromPull: fromPull,
+      statusMessage: 'Updating prices & FX...',
+    );
     try {
       final db = ref.read(databaseProvider);
       final settings = ref.read(appSettingsProvider);

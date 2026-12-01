@@ -189,36 +189,72 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                       _LegendDot(color: pColors.upcoming, label: 'Invested'),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  // Live scrubbing readout (never clips at the top of the chart!)
-                  if (scrubbed != null)
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 4,
+                  const SizedBox(height: 8),
+                  // Live Value / Invested / Gain strip (shows latest point at rest,
+                  // and updates seamlessly while scrubbing any date on the chart!)
+                  Builder(builder: (_) {
+                    final activePt = scrubbed ??
+                        (series != null && series.points.isNotEmpty
+                            ? series.points.last
+                            : null);
+                    if (activePt == null) {
+                      return Text(
+                        'Hold & drag graph to inspect exact date values',
+                        style:
+                            TextStyle(fontSize: 11.5, color: pColors.textMuted),
+                      );
+                    }
+                    final diff =
+                        activePt.netWorthBase - activePt.netInvestedBase;
+                    final diffPct = activePt.netInvestedBase > Decimal.zero
+                        ? DecimalUtils.percent(diff, activePt.netInvestedBase)
+                        : null;
+                    final diffColor =
+                        diff >= Decimal.zero ? pColors.gain : pColors.loss;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Value: ${DecimalUtils.formatCurrency(scrubbed.netWorthBase, settings.baseCurrency, privacyMode: settings.privacyMode)}',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13,
-                            color: pColors.gain,
-                          ),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 4,
+                          children: [
+                            Text(
+                              'Value: ${DecimalUtils.formatCurrency(activePt.netWorthBase, settings.baseCurrency, privacyMode: settings.privacyMode)}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12.5,
+                                color: pColors.gain,
+                              ),
+                            ),
+                            Text(
+                              'Invested: ${DecimalUtils.formatCurrency(activePt.netInvestedBase, settings.baseCurrency, privacyMode: settings.privacyMode)}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12.5,
+                                color: pColors.upcoming,
+                              ),
+                            ),
+                            Text(
+                              'Gain: ${DecimalUtils.formatCurrency(diff, settings.baseCurrency, showSign: true, privacyMode: settings.privacyMode)}${diffPct != null ? ' (${DecimalUtils.formatPercent(diffPct)})' : ''}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12.5,
+                                color: diffColor,
+                              ),
+                            ),
+                          ],
                         ),
-                        Text(
-                          'Invested: ${DecimalUtils.formatCurrency(scrubbed.netInvestedBase, settings.baseCurrency, privacyMode: settings.privacyMode)}',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13,
-                            color: pColors.upcoming,
+                        if (scrubbed == null) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            'Hold & drag graph to inspect any date',
+                            style: TextStyle(
+                                fontSize: 11, color: pColors.textMuted),
                           ),
-                        ),
+                        ],
                       ],
-                    )
-                  else
-                    Text(
-                      'Hold & drag graph to inspect exact date values',
-                      style: TextStyle(fontSize: 11.5, color: pColors.textMuted),
-                    ),
+                    );
+                  }),
                   const SizedBox(height: 12),
                   SizedBox(
                     height: 195,
@@ -426,6 +462,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
         case 'metrics':
           final series = netWorthAsync.valueOrNull;
           if (series == null) return null;
+          final rLabel = selectedRange.label;
           return Padding(
             padding: const EdgeInsets.only(bottom: 18),
             child: GridView.count(
@@ -438,59 +475,59 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
               childAspectRatio: 2.35,
               children: [
                 _MetricTile(
-                  label: 'TWR (${selectedRange.label})',
+                  label: 'TWR ($rLabel)',
                   value: DecimalUtils.formatPercent(series.twrPercent),
                   color: series.twrPercent >= Decimal.zero
                       ? pColors.gain
                       : pColors.loss,
                 ),
                 _MetricTile(
-                  label: 'XIRR (Annualized)',
+                  label: 'XIRR ($rLabel)',
                   value: DecimalUtils.formatPercent(series.xirrPercent),
                   color: series.xirrPercent >= Decimal.zero
                       ? pColors.gain
                       : pColors.loss,
                 ),
                 _MetricTile(
-                  label: 'Asset Price P&L',
+                  label: 'Market Gain ($rLabel)',
                   value: DecimalUtils.formatCurrency(
-                    portfolio.totalAssetReturnBase,
+                    series.periodChangeBase,
                     settings.baseCurrency,
                     showSign: true,
                     privacyMode: settings.privacyMode,
                   ),
-                  color: portfolio.totalAssetReturnBase >= Decimal.zero
+                  color: series.periodChangeBase >= Decimal.zero
                       ? pColors.gain
                       : pColors.loss,
                 ),
                 _MetricTile(
-                  label: 'FX Currency Impact',
+                  label: 'Net Deposits ($rLabel)',
                   value: DecimalUtils.formatCurrency(
-                    portfolio.totalFxImpactBase,
+                    series.netDepositsBase,
                     settings.baseCurrency,
                     showSign: true,
                     privacyMode: settings.privacyMode,
                   ),
-                  color: portfolio.totalFxImpactBase >= Decimal.zero
+                  color: series.netDepositsBase >= Decimal.zero
                       ? pColors.upcoming
                       : pColors.warning,
                 ),
                 _MetricTile(
-                  label: 'Realized P&L',
+                  label: 'Realized P&L ($rLabel)',
                   value: DecimalUtils.formatCurrency(
-                    portfolio.totalRealizedGainBase,
+                    series.realizedGainBase,
                     settings.baseCurrency,
                     showSign: true,
                     privacyMode: settings.privacyMode,
                   ),
-                  color: portfolio.totalRealizedGainBase >= Decimal.zero
+                  color: series.realizedGainBase >= Decimal.zero
                       ? pColors.gain
                       : pColors.loss,
                 ),
                 _MetricTile(
-                  label: 'Dividends & Interest',
+                  label: 'Dividends & Int ($rLabel)',
                   value: DecimalUtils.formatCurrency(
-                    portfolio.totalDividendsBase,
+                    series.dividendsBase,
                     settings.baseCurrency,
                     privacyMode: settings.privacyMode,
                   ),
@@ -503,103 +540,48 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
         case 'asset_comparison':
           return Padding(
             padding: const EdgeInsets.only(bottom: 18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                CashewSectionHeader(
-                  title: 'Compare Asset Performance (${compareRange.label})',
-                ),
-                const SizedBox(height: 4),
-                _AssetComparisonCard(
-                  allSeries: compareData,
-                  selectedSymbols: _compareSymbols,
-                  selectedRange: compareRange,
-                  baseCurrency: settings.baseCurrency,
-                  privacyMode: settings.privacyMode,
-                  onSelectRange: (r) {
-                    HapticFeedback.selectionClick();
-                    ref.read(compareRangeProvider.notifier).state = r;
-                  },
-                  onUpdateSelection: (next) {
-                    HapticFeedback.selectionClick();
-                    setState(() {
-                      _compareSymbols
-                        ..clear()
-                        ..addAll(next);
-                    });
-                  },
-                ),
-              ],
+            child: _AssetComparisonCard(
+              allSeries: compareData,
+              selectedSymbols: _compareSymbols,
+              selectedRange: compareRange,
+              baseCurrency: settings.baseCurrency,
+              privacyMode: settings.privacyMode,
+              onSelectRange: (r) {
+                HapticFeedback.selectionClick();
+                ref.read(compareRangeProvider.notifier).state = r;
+              },
+              onUpdateSelection: (next) {
+                HapticFeedback.selectionClick();
+                setState(() {
+                  _compareSymbols
+                    ..clear()
+                    ..addAll(next);
+                });
+              },
             ),
           );
 
         case 'portfolio_breakdown':
           return Padding(
             padding: const EdgeInsets.only(bottom: 18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const CashewSectionHeader(title: 'Portfolio Breakdown'),
-                const SizedBox(height: 4),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (final item in const [
-                        (0, 'Asset Class'),
-                        (1, 'Sectors'),
-                        (2, 'Account'),
-                        (3, 'Currency'),
-                        (4, 'Tags'),
-                      ])
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text(item.$2),
-                            showCheckmark: false,
-                            selected: _allocationTab == item.$1,
-                            onSelected: (_) {
-                              HapticFeedback.selectionClick();
-                              setState(() => _allocationTab = item.$1);
-                            },
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                if (_allocationTab == 1) ...[
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: SegmentedButton<bool>(
-                      showSelectedIcon: false,
-                      style: const ButtonStyle(
-                          visualDensity: VisualDensity.compact),
-                      segments: const [
-                        ButtonSegment(
-                            value: true, label: Text('Equities (ETF Look-Through)')),
-                        ButtonSegment(
-                            value: false, label: Text('Full Portfolio')),
-                      ],
-                      selected: {_equitiesOnlySectors},
-                      onSelectionChanged: (s) {
-                        HapticFeedback.selectionClick();
-                        setState(() => _equitiesOnlySectors = s.first);
-                      },
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 10),
-                _BreakdownChartCard(
-                  key: ValueKey('bd_${_allocationTab}_$_equitiesOnlySectors'),
-                  data: allocationMap,
-                  baseCurrency: settings.baseCurrency,
-                  privacyMode: settings.privacyMode,
-                  emptyText: _allocationTab == 1
-                      ? 'Add stocks or ETFs (VOO, SWPPX, SPMO, QQQ, etc.) to see GICS sector weights.'
-                      : 'No balances to break down yet.',
-                ),
-              ],
+            child: _BreakdownChartCard(
+              title: 'Portfolio Breakdown',
+              allocationTab: _allocationTab,
+              onSelectTab: (idx) {
+                HapticFeedback.selectionClick();
+                setState(() => _allocationTab = idx);
+              },
+              equitiesOnlySectors: _equitiesOnlySectors,
+              onSelectSectorScope: (eqOnly) {
+                HapticFeedback.selectionClick();
+                setState(() => _equitiesOnlySectors = eqOnly);
+              },
+              data: allocationMap,
+              baseCurrency: settings.baseCurrency,
+              privacyMode: settings.privacyMode,
+              emptyText: _allocationTab == 1
+                  ? 'Add stocks or ETFs (VOO, SWPPX, SPMO, QQQ, etc.) to see GICS sector weights.'
+                  : 'No balances to break down yet.',
             ),
           );
       }
@@ -798,14 +780,14 @@ class _AssetComparisonCardState extends State<_AssetComparisonCard> {
                     ),
                   ),
 
-                  // Class filter + quick selection presets
-                  SizedBox(
-                    height: 36,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      children: [
-                        if (presentClasses.length > 1) ...[
+                  // Asset Class Filter Row
+                  if (presentClasses.length > 1)
+                    SizedBox(
+                      height: 38,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        children: [
                           Padding(
                             padding: const EdgeInsets.only(right: 6),
                             child: ChoiceChip(
@@ -814,8 +796,10 @@ class _AssetComparisonCardState extends State<_AssetComparisonCard> {
                               showCheckmark: false,
                               visualDensity: VisualDensity.compact,
                               selected: classFilter == null,
-                              onSelected: (_) =>
-                                  setModalState(() => classFilter = null),
+                              onSelected: (_) {
+                                HapticFeedback.selectionClick();
+                                setModalState(() => classFilter = null);
+                              },
                             ),
                           ),
                           for (final cls in presentClasses)
@@ -827,44 +811,79 @@ class _AssetComparisonCardState extends State<_AssetComparisonCard> {
                                 showCheckmark: false,
                                 visualDensity: VisualDensity.compact,
                                 selected: classFilter == cls,
-                                onSelected: (_) => setModalState(() =>
-                                    classFilter =
-                                        classFilter == cls ? null : cls),
+                                onSelected: (_) {
+                                  HapticFeedback.selectionClick();
+                                  setModalState(() => classFilter =
+                                      classFilter == cls ? null : cls);
+                                },
                               ),
                             ),
                         ],
-                        ActionChip(
-                          label: const Text('Top 3',
-                              style: TextStyle(fontSize: 12)),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () {
-                            HapticFeedback.selectionClick();
-                            setModalState(() {
-                              draft
-                                ..clear()
-                                ..addAll(rankedByValue.take(3));
-                            });
-                          },
-                        ),
-                        const SizedBox(width: 6),
-                        if (rankedByValue.length >= 5)
-                          ActionChip(
-                            label: const Text('Top 5',
-                                style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+
+                  // Dedicated Quick-Select Presets Row (separate from category filters!)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+                    child: Builder(builder: (_) {
+                      final top3Set = rankedByValue.take(3).toSet();
+                      final top5Set = rankedByValue.take(5).toSet();
+                      final isTop3 = draft.length == top3Set.length &&
+                          draft.containsAll(top3Set);
+                      final isTop5 = rankedByValue.length >= 5 &&
+                          draft.length == top5Set.length &&
+                          draft.containsAll(top5Set);
+                      return Row(
+                        children: [
+                          Text(
+                            'Quick select:',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: pColors.textMuted,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilterChip(
+                            label: const Text('Top 3',
+                                style: TextStyle(
+                                    fontSize: 12, fontWeight: FontWeight.w700)),
+                            selected: isTop3,
+                            showCheckmark: false,
                             visualDensity: VisualDensity.compact,
-                            onPressed: () {
+                            onSelected: (_) {
                               HapticFeedback.selectionClick();
                               setModalState(() {
                                 draft
                                   ..clear()
-                                  ..addAll(rankedByValue.take(5));
+                                  ..addAll(top3Set);
                               });
                             },
                           ),
-                      ],
-                    ),
+                          if (rankedByValue.length >= 5) ...[
+                            const SizedBox(width: 6),
+                            FilterChip(
+                              label: const Text('Top 5',
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700)),
+                              selected: isTop5,
+                              showCheckmark: false,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (_) {
+                                HapticFeedback.selectionClick();
+                                setModalState(() {
+                                  draft
+                                    ..clear()
+                                    ..addAll(top5Set);
+                                });
+                              },
+                            ),
+                          ],
+                        ],
+                      );
+                    }),
                   ),
-                  const SizedBox(height: 6),
                   const Divider(height: 1),
 
                   // Asset list
@@ -1016,9 +1035,15 @@ class _AssetComparisonCardState extends State<_AssetComparisonCard> {
 
     if (widget.allSeries.isEmpty) {
       return CashewCard(
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            const Text(
+              'Compare Asset Performance',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+            ),
+            const SizedBox(height: 8),
             Text(
               'Tap Refresh (↻) on Home to download historical prices and compare your holdings head-to-head.',
               style: TextStyle(color: pColors.textMuted, fontSize: 13),
@@ -1113,6 +1138,11 @@ class _AssetComparisonCardState extends State<_AssetComparisonCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          const Text(
+            'Compare Asset Performance',
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+          ),
+          const SizedBox(height: 10),
           // Scalable Cashew-style Dropdown Picker Bar (handles 5 or 500 assets cleanly!)
           InkWell(
             borderRadius: BorderRadius.circular(14),
@@ -1495,15 +1525,24 @@ class _MetricTile extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
           const SizedBox(height: 4),
-          Text(
-            value,
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              fontSize: 16,
-              color: color,
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeIn,
+            child: Align(
+              key: ValueKey(value),
+              alignment: Alignment.centerLeft,
+              child: Text(
+                value,
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 16,
+                  color: color,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
           ),
         ],
       ),
@@ -1513,13 +1552,22 @@ class _MetricTile extends StatelessWidget {
 
 class _BreakdownChartCard extends StatefulWidget {
   const _BreakdownChartCard({
-    super.key,
+    required this.title,
+    required this.allocationTab,
+    required this.onSelectTab,
+    required this.equitiesOnlySectors,
+    required this.onSelectSectorScope,
     required this.data,
     required this.baseCurrency,
     required this.privacyMode,
     required this.emptyText,
   });
 
+  final String title;
+  final int allocationTab;
+  final void Function(int) onSelectTab;
+  final bool equitiesOnlySectors;
+  final void Function(bool) onSelectSectorScope;
   final Map<String, Decimal> data;
   final String baseCurrency;
   final bool privacyMode;
@@ -1533,215 +1581,391 @@ class _BreakdownChartCardState extends State<_BreakdownChartCard> {
   int _touchedIndex = -1;
 
   @override
+  void didUpdateWidget(covariant _BreakdownChartCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.allocationTab != widget.allocationTab ||
+        oldWidget.equitiesOnlySectors != widget.equitiesOnlySectors) {
+      _touchedIndex = -1;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final pColors = PistachioColors.of(context);
+    final cs = Theme.of(context).colorScheme;
     final entries = widget.data.entries
         .where((e) => e.value > Decimal.zero)
         .toList()
       ..sort((a, b) => b.value.compareTo(a.value));
-
-    if (entries.isEmpty) {
-      return CashewCard(
-        child: Text(widget.emptyText, style: TextStyle(color: pColors.textMuted)),
-      );
-    }
 
     var total = Decimal.zero;
     for (final e in entries) {
       total += e.value;
     }
 
+    // Hamilton largest-remainder rounding so displayed breakdown % sums to 100.0%
+    final tenths = List<int>.filled(entries.length, 0);
+    final sumVal = total.toDouble();
+    if (sumVal > 0 && entries.isNotEmpty) {
+      final raw = [for (final e in entries) (e.value.toDouble() / sumVal) * 1000.0];
+      var used = 0;
+      for (var i = 0; i < raw.length; i++) {
+        tenths[i] = raw[i].floor();
+        used += tenths[i];
+      }
+      final rem = 1000 - used;
+      final order = List<int>.generate(raw.length, (i) => i)
+        ..sort((a, b) => (raw[b] - tenths[b]).compareTo(raw[a] - tenths[a]));
+      for (var k = 0; k < rem && k < order.length; k++) {
+        tenths[order[k]] += 1;
+      }
+    }
+
     final validIdx =
         (_touchedIndex >= 0 && _touchedIndex < entries.length) ? _touchedIndex : -1;
     final selectedEntry = validIdx >= 0 ? entries[validIdx] : null;
-    final selectedPct = selectedEntry != null
-        ? DecimalUtils.percent(selectedEntry.value, total)
-        : Decimal.fromInt(100);
+    final selectedPctLabel = validIdx >= 0
+        ? '${(tenths[validIdx] / 10.0).toStringAsFixed(1)}%'
+        : '100.0%';
 
     return CashewCard(
       padding: const EdgeInsets.all(16),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            height: 220,
-            child: Stack(
-              alignment: Alignment.center,
+          Text(
+            widget.title,
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+          ),
+          const SizedBox(height: 10),
+
+          // Smoothly animated breakdown category selector pills
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
               children: [
-                PieChart(
-                  duration: const Duration(milliseconds: 280),
-                  curve: Curves.easeOutCubic,
-                  PieChartData(
-                    centerSpaceRadius: 58,
-                    sectionsSpace: 3,
-                    pieTouchData: PieTouchData(
-                      enabled: true,
-                      touchCallback: (event, response) {
-                        // IMPORTANT: FlTapUpEvent has isInterestedForInteractions == false,
-                        // so check FlTapUpEvent directly so tapping any pie arc works reliably!
-                        if (event is FlTapUpEvent) {
-                          final idx =
-                              response?.touchedSection?.touchedSectionIndex ??
-                                  -1;
-                          if (idx >= 0 && idx < entries.length) {
-                            HapticFeedback.selectionClick();
-                            setState(() {
-                              _touchedIndex = _touchedIndex == idx ? -1 : idx;
-                            });
-                          } else if (_touchedIndex != -1) {
-                            setState(() => _touchedIndex = -1);
-                          }
-                        }
-                      },
-                    ),
-                    sections: [
-                      for (var i = 0; i < entries.length; i++)
-                        PieChartSectionData(
-                          value: entries[i].value.toDouble(),
-                          color: PistachioPalettes.chartColors[
-                              i % PistachioPalettes.chartColors.length],
-                          radius: i == validIdx ? 44 : 34,
-                          showTitle: false,
-                          borderSide: i == validIdx
-                              ? const BorderSide(color: Colors.white, width: 2.5)
-                              : BorderSide.none,
+                for (final item in const [
+                  (0, 'Asset Class'),
+                  (1, 'Sectors'),
+                  (2, 'Account'),
+                  (3, 'Currency'),
+                  (4, 'Tags'),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: GestureDetector(
+                      onTap: () => widget.onSelectTab(item.$1),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: widget.allocationTab == item.$1
+                              ? cs.primary.withValues(alpha: 0.18)
+                              : pColors.softSurface,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: widget.allocationTab == item.$1
+                                ? cs.primary.withValues(alpha: 0.45)
+                                : Colors.transparent,
+                          ),
                         ),
-                    ],
-                  ),
-                ),
-                // IgnorePointer ensures tapping near center never blocks slice hits!
-                IgnorePointer(
-                  child: SizedBox(
-                    width: 108,
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 180),
-                      child: Column(
-                        key: ValueKey(selectedEntry?.key ?? 'total'),
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            selectedEntry?.key ?? 'Total',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: pColors.textMuted,
-                              fontWeight: FontWeight.w700,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
+                        child: Text(
+                          item.$2,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: widget.allocationTab == item.$1
+                                ? cs.primary
+                                : pColors.textMuted,
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            DecimalUtils.formatCurrency(
-                              selectedEntry?.value ?? total,
-                              widget.baseCurrency,
-                              privacyMode: widget.privacyMode,
-                              compact: true,
-                            ),
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 15,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          if (selectedEntry != null)
-                            Text(
-                              '${selectedPct.toStringAsFixed(1)}%',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: PistachioPalettes.chartColors[validIdx %
-                                    PistachioPalettes.chartColors.length],
-                              ),
-                            ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
-                ),
               ],
             ),
           ),
-          const SizedBox(height: 12),
-          for (var i = 0; i < entries.length; i++) ...[
-            Builder(builder: (_) {
-              final e = entries[i];
-              final pct = DecimalUtils.percent(e.value, total);
-              final color = PistachioPalettes
-                  .chartColors[i % PistachioPalettes.chartColors.length];
-              final isSel = i == validIdx;
-              return InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  setState(() => _touchedIndex = isSel ? -1 : i);
-                },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  decoration: BoxDecoration(
-                    color:
-                        isSel ? color.withValues(alpha: 0.14) : Colors.transparent,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 10,
-                            height: 10,
-                            decoration: BoxDecoration(
-                              color: color,
-                              borderRadius: BorderRadius.circular(3),
-                            ),
+
+          // Smoothly animated Sectors scope switcher (fits cleanly on all screens!)
+          AnimatedSize(
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            child: widget.allocationTab == 1
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: pColors.softSurface,
+                            borderRadius: BorderRadius.circular(12),
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              e.key,
+                          child: Row(
+                            children: [
+                              for (final opt in const [
+                                (true, 'Equities'),
+                                (false, 'All Assets'),
+                              ])
+                                Expanded(
+                                  child: GestureDetector(
+                                    onTap: () =>
+                                        widget.onSelectSectorScope(opt.$1),
+                                    child: AnimatedContainer(
+                                      duration:
+                                          const Duration(milliseconds: 220),
+                                      curve: Curves.easeOutCubic,
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 7),
+                                      decoration: BoxDecoration(
+                                        color:
+                                            widget.equitiesOnlySectors == opt.$1
+                                                ? cs.primary
+                                                : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(9),
+                                      ),
+                                      child: Text(
+                                        opt.$2,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: widget.equitiesOnlySectors ==
+                                                  opt.$1
+                                              ? cs.onPrimary
+                                              : pColors.textMuted,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (widget.equitiesOnlySectors) ...[
+                          const SizedBox(height: 5),
+                          Text(
+                            'Includes ETF look-through GICS sector weights',
+                            style: TextStyle(
+                                fontSize: 11, color: pColors.textMuted),
+                          ),
+                        ],
+                      ],
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          const SizedBox(height: 12),
+
+          if (entries.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20),
+              child: Center(
+                child: Text(
+                  widget.emptyText,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: pColors.textMuted, fontSize: 13),
+                ),
+              ),
+            )
+          else ...[
+            SizedBox(
+              height: 220,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  PieChart(
+                    duration: const Duration(milliseconds: 380),
+                    curve: Curves.easeOutCubic,
+                    PieChartData(
+                      centerSpaceRadius: 58,
+                      sectionsSpace: 3,
+                      pieTouchData: PieTouchData(
+                        enabled: true,
+                        touchCallback: (event, response) {
+                          // IMPORTANT: FlTapUpEvent has isInterestedForInteractions == false,
+                          // so check FlTapUpEvent directly so tapping any pie arc works reliably!
+                          if (event is FlTapUpEvent) {
+                            final idx =
+                                response?.touchedSection?.touchedSectionIndex ??
+                                    -1;
+                            if (idx >= 0 && idx < entries.length) {
+                              HapticFeedback.selectionClick();
+                              setState(() {
+                                _touchedIndex =
+                                    _touchedIndex == idx ? -1 : idx;
+                              });
+                            } else if (_touchedIndex != -1) {
+                              setState(() => _touchedIndex = -1);
+                            }
+                          }
+                        },
+                      ),
+                      sections: [
+                        for (var i = 0; i < entries.length; i++)
+                          PieChartSectionData(
+                            value: entries[i].value.toDouble(),
+                            color: PistachioPalettes.chartColors[
+                                i % PistachioPalettes.chartColors.length],
+                            radius: i == validIdx ? 44 : 34,
+                            showTitle: false,
+                            borderSide: i == validIdx
+                                ? const BorderSide(
+                                    color: Colors.white, width: 2.5)
+                                : BorderSide.none,
+                          ),
+                      ],
+                    ),
+                  ),
+                  // IgnorePointer ensures tapping near center never blocks slice hits!
+                  IgnorePointer(
+                    child: SizedBox(
+                      width: 108,
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        child: Column(
+                          key: ValueKey(
+                              '${widget.allocationTab}_${selectedEntry?.key ?? 'total'}'),
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              selectedEntry?.key ?? 'Total',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: pColors.textMuted,
+                                fontWeight: FontWeight.w700,
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              DecimalUtils.formatCurrency(
+                                selectedEntry?.value ?? total,
+                                widget.baseCurrency,
+                                privacyMode: widget.privacyMode,
+                                compact: true,
+                              ),
                               style: const TextStyle(
-                                  fontWeight: FontWeight.w700, fontSize: 13.5),
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                              ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
-                          ),
-                          Text(
-                            '${pct.toStringAsFixed(1)}%',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: pColors.textMuted,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            DecimalUtils.formatCurrency(
-                              e.value,
-                              widget.baseCurrency,
-                              privacyMode: widget.privacyMode,
-                            ),
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w700, fontSize: 13.5),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 5),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: LinearProgressIndicator(
-                          value: (pct.toDouble() / 100.0).clamp(0.0, 1.0),
-                          minHeight: 6,
-                          backgroundColor: color.withValues(alpha: 0.14),
-                          valueColor: AlwaysStoppedAnimation(color),
+                            if (selectedEntry != null)
+                              Text(
+                                selectedPctLabel,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: PistachioPalettes.chartColors[validIdx %
+                                      PistachioPalettes.chartColors.length],
+                                ),
+                              ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
                   ),
-                ),
-              );
-            }),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            for (var i = 0; i < entries.length; i++) ...[
+              Builder(builder: (_) {
+                final e = entries[i];
+                final pctRatio = sumVal > 0
+                    ? (e.value.toDouble() / sumVal).clamp(0.0, 1.0)
+                    : 0.0;
+                final pctLabel = '${(tenths[i] / 10.0).toStringAsFixed(1)}%';
+                final color = PistachioPalettes
+                    .chartColors[i % PistachioPalettes.chartColors.length];
+                final isSel = i == validIdx;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _touchedIndex = isSel ? -1 : i);
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: isSel
+                          ? color.withValues(alpha: 0.14)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 10,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: color,
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                e.key,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13.5),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            Text(
+                              pctLabel,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: pColors.textMuted,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              DecimalUtils.formatCurrency(
+                                e.value,
+                                widget.baseCurrency,
+                                privacyMode: widget.privacyMode,
+                              ),
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 13.5),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: TweenAnimationBuilder<double>(
+                            tween: Tween<double>(end: pctRatio),
+                            duration: const Duration(milliseconds: 360),
+                            curve: Curves.easeOutCubic,
+                            builder: (_, val, __) => LinearProgressIndicator(
+                              value: val,
+                              minHeight: 6,
+                              backgroundColor: color.withValues(alpha: 0.14),
+                              valueColor: AlwaysStoppedAnimation(color),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+            ],
           ],
         ],
       ),

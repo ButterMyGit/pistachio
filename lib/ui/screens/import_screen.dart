@@ -66,15 +66,21 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
   }
 
   Future<void> _pickWealthfolioZip() async {
+    // Use FileType.any so Samsung My Files / Android SAF never greys out .zip files
     final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['zip'],
+      type: FileType.any,
+      withData: true,
     );
-    if (result == null || result.files.single.path == null) return;
+    if (result == null) return;
+    final picked = result.files.single;
 
     setState(() => _busy = true);
     try {
-      final bytes = await File(result.files.single.path!).readAsBytes();
+      final bytes = picked.bytes ??
+          (picked.path != null ? await File(picked.path!).readAsBytes() : null);
+      if (bytes == null || bytes.isEmpty) {
+        throw Exception('Could not read selected file.');
+      }
       final existingHashes =
           await ref.read(databaseProvider).getAllDedupeHashes();
       final parsed = WealthfolioImporter.parseZipBytes(
@@ -136,15 +142,25 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
       return;
     }
 
+    // Use FileType.any because Android/Samsung My Files greys out .csv files
+    // under FileType.custom due to inconsistent CSV MIME registrations.
     final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['csv', 'tsv', 'txt'],
+      type: FileType.any,
+      withData: true,
     );
-    if (result == null || result.files.single.path == null) return;
+    if (result == null) return;
+    final picked = result.files.single;
 
     setState(() => _busy = true);
     try {
-      final content = await File(result.files.single.path!).readAsString();
+      final String content;
+      if (picked.path != null) {
+        content = await File(picked.path!).readAsString();
+      } else if (picked.bytes != null) {
+        content = String.fromCharCodes(picked.bytes!);
+      } else {
+        throw Exception('Could not read selected CSV file.');
+      }
       final db = ref.read(databaseProvider);
       final existingHashes = await db.getAllDedupeHashes();
       final detected = forceSource ?? CsvImporters.detectSource(content);

@@ -198,21 +198,18 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
         : AccountType.fromDb(acct.accountType).label;
 
     Decimal displayChange;
-    Decimal displayChangePct;
+    Decimal? displayChangePct;
     if (scrubbedPoint != null && series != null && series.points.isNotEmpty) {
       final startPt = series.points.first;
-      displayChange = (scrubbedPoint.netWorthBase - startPt.netWorthBase) -
-          (scrubbedPoint.netInvestedBase - startPt.netInvestedBase);
-      final netNewIn =
-          scrubbedPoint.netInvestedBase - startPt.netInvestedBase;
-      final baseCap = startPt.netWorthBase +
-          (netNewIn > Decimal.zero ? netNewIn : Decimal.zero);
-      displayChangePct = baseCap > Decimal.zero
-          ? DecimalUtils.percent(displayChange, baseCap)
-          : Decimal.zero;
+      displayChange = scrubbedPoint.netWorthBase - startPt.netWorthBase;
+      displayChangePct = startPt.netWorthBase > Decimal.zero
+          ? DecimalUtils.percent(displayChange, startPt.netWorthBase)
+          : null;
     } else if (series != null && series.points.length >= 2) {
-      displayChange = series.periodChangeBase;
-      displayChangePct = series.periodChangePercent;
+      displayChange = series.netWorthChangeBase;
+      displayChangePct = series.points.first.netWorthBase > Decimal.zero
+          ? series.netWorthChangePercent
+          : null;
     } else {
       displayChange = summary.unrealizedGainBase;
       displayChangePct = summary.unrealizedGainPercent;
@@ -343,13 +340,13 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                       percent: displayChangePct,
                       privacyMode: settings.privacyMode,
                     ),
-                    CashewPill(
-                      label: scrubbedPoint != null
-                          ? 'Since ${DateFormat('MMM d').format(series!.points.first.date)}'
-                          : '${_range.label} Change',
-                      color: cs.primary,
-                      compact: true,
-                    ),
+                    if (scrubbedPoint != null && series != null)
+                      CashewPill(
+                        label:
+                            'Since ${DateFormat('MMM d').format(series.points.first.date)}',
+                        color: cs.primary,
+                        compact: true,
+                      ),
                     if (summary.dividendsBase > Decimal.zero)
                       CashewPill(
                         label:

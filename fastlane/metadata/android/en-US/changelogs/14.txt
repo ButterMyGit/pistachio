@@ -1,0 +1,8 @@
+- Fixed Net Worth return math & visual alignment on Home and Account Detail (removed redundant timeframe pill)
+- Fixed Asset Classes & Breakdown percentages to always sum cleanly to 100.0%
+- Analytics metrics (TWR, XIRR, Market Gain, Net Deposits, Realized P&L, Dividends) now dynamically update with timeframe
+- Added Gain (Value - Invested) readout when viewing & scrubbing Historical Net Worth
+- Unified Analytics card titles, separated Top 3 / Top 5 presets in Compare Assets, shortened Sectors selector, and enabled smooth donut morphing & button animations
+- Fixed duplicate pull-to-refresh spinner on Home
+- Fixed Android native Files/Downloads save dialog for backups & CSV/ZIP file selection on Samsung/Android devices
+- Centered Backup & Restore icons and text cleanly

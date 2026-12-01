@@ -414,83 +414,117 @@ class HomeScreen extends ConsumerWidget {
                   onAction: () => onNavigateTab(2),
                 ),
                 const SizedBox(height: 4),
-                GridView.count(
-                  padding: EdgeInsets.zero,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  crossAxisCount: 2,
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: 1.92,
-                  children: visibleClasses.map((cls) {
-                    final val =
-                        portfolio.assetClassBreakdown[cls] ?? Decimal.zero;
-                    final pct = portfolio.totalNetWorthBase > Decimal.zero
-                        ? DecimalUtils.percent(
-                            val, portfolio.totalNetWorthBase)
-                        : Decimal.zero;
-                    final color = switch (cls) {
-                      AssetClass.equity => PistachioPalettes.accentColors[0],
-                      AssetClass.preciousMetal => const Color(0xFFD4AF37),
-                      AssetClass.digitalAsset => const Color(0xFFFFA726),
-                      AssetClass.cash => const Color(0xFF26A69A),
-                      AssetClass.collectible => const Color(0xFFAB47BC),
-                    };
-                    return CashewCard(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 10),
-                      onTap: () => onNavigateTab(2),
-                      child: Row(
-                        children: [
-                          CashewIcons.badge(cls.defaultIcon,
-                              color: color, size: 38),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                Builder(builder: (_) {
+                  // Hamilton largest-remainder rounding to 0.1% so visible Asset Classes
+                  // ALWAYS sum cleanly to exact 100.0% (never 99.1% or 100.2%).
+                  final vals = [
+                    for (final c in visibleClasses)
+                      (portfolio.assetClassBreakdown[c] ?? Decimal.zero)
+                          .toDouble()
+                          .clamp(0.0, double.infinity),
+                  ];
+                  final sumVal = vals.fold<double>(0.0, (a, b) => a + b);
+                  final tenths = List<int>.filled(visibleClasses.length, 0);
+                  if (sumVal > 0) {
+                    final raw = [for (final v in vals) (v / sumVal) * 1000.0];
+                    var used = 0;
+                    for (var i = 0; i < raw.length; i++) {
+                      tenths[i] = raw[i].floor();
+                      used += tenths[i];
+                    }
+                    final rem = 1000 - used;
+                    final order = List<int>.generate(raw.length, (i) => i)
+                      ..sort((a, b) =>
+                          (raw[b] - tenths[b]).compareTo(raw[a] - tenths[a]));
+                    for (var k = 0; k < rem && k < order.length; k++) {
+                      tenths[order[k]] += 1;
+                    }
+                  }
+
+                  return GridView.count(
+                    padding: EdgeInsets.zero,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    crossAxisCount: 2,
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    childAspectRatio: 1.92,
+                    children: [
+                      for (var i = 0; i < visibleClasses.length; i++)
+                        Builder(builder: (_) {
+                          final cls = visibleClasses[i];
+                          final val = portfolio.assetClassBreakdown[cls] ??
+                              Decimal.zero;
+                          final pctLabel =
+                              '${(tenths[i] / 10.0).toStringAsFixed(1)}%';
+                          final color = switch (cls) {
+                            AssetClass.equity =>
+                              PistachioPalettes.accentColors[0],
+                            AssetClass.preciousMetal =>
+                              const Color(0xFFD4AF37),
+                            AssetClass.digitalAsset =>
+                              const Color(0xFFFFA726),
+                            AssetClass.cash => const Color(0xFF26A69A),
+                            AssetClass.collectible => const Color(0xFFAB47BC),
+                          };
+                          return CashewCard(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
+                            onTap: () => onNavigateTab(2),
+                            child: Row(
                               children: [
-                                Text(
-                                  cls.label,
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: pColors.textMuted,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  DecimalUtils.formatCurrency(
-                                    val,
-                                    settings.baseCurrency,
-                                    privacyMode: settings.privacyMode,
-                                    compact: true,
-                                  ),
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 15,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                Text(
-                                  '${pct.toStringAsFixed(1)}%',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: color,
-                                    fontWeight: FontWeight.w700,
+                                CashewIcons.badge(cls.defaultIcon,
+                                    color: color, size: 38),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        cls.label,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: pColors.textMuted,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        DecimalUtils.formatCurrency(
+                                          val,
+                                          settings.baseCurrency,
+                                          privacyMode: settings.privacyMode,
+                                          compact: true,
+                                        ),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 15,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      Text(
+                                        pctLabel,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: color,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
                             ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }).toList(),
-                ),
+                          );
+                        }),
+                    ],
+                  );
+                }),
               ],
             ),
           );
@@ -667,8 +701,9 @@ class HomeScreen extends ConsumerWidget {
     return Scaffold(
       body: RefreshIndicator(
         onRefresh: () async {
-          final msg =
-              await ref.read(marketRefreshProvider.notifier).refreshAll();
+          final msg = await ref
+              .read(marketRefreshProvider.notifier)
+              .refreshAll(fromPull: true);
           if (context.mounted) {
             ScaffoldMessenger.of(context)
                 .showSnackBar(SnackBar(content: Text(msg)));
@@ -749,7 +784,7 @@ class HomeScreen extends ConsumerWidget {
                                 .showSnackBar(SnackBar(content: Text(msg)));
                           }
                         },
-                  icon: refreshState.isRefreshing
+                  icon: (refreshState.isRefreshing && !refreshState.isFromPull)
                       ? const SizedBox(
                           width: 20,
                           height: 20,
@@ -828,24 +863,21 @@ class _NetWorthHeroCardState extends State<_NetWorthHeroCard> {
         ? DateFormat('EEE, MMM d, yyyy').format(scrubbedPoint.date)
         : 'Total Net Worth';
 
-    // Always reflects true market return over the selected timeframe
-    // (deposits, withdrawals, and gifts excluded!) or scrubbed point delta.
+    // Matches the visual Net Worth graph 1-to-1 (endNW - startNW & % change
+    // over the selected timeframe, or scrubbed point delta from start of range).
     Decimal displayGain;
-    Decimal displayPct;
+    Decimal? displayPct;
     if (scrubbedPoint != null && series != null && series.points.isNotEmpty) {
       final startPt = series.points.first;
-      displayGain = (scrubbedPoint.netWorthBase - startPt.netWorthBase) -
-          (scrubbedPoint.netInvestedBase - startPt.netInvestedBase);
-      final netNewIn =
-          scrubbedPoint.netInvestedBase - startPt.netInvestedBase;
-      final baseCap = startPt.netWorthBase +
-          (netNewIn > Decimal.zero ? netNewIn : Decimal.zero);
-      displayPct = baseCap > Decimal.zero
-          ? DecimalUtils.percent(displayGain, baseCap)
-          : Decimal.zero;
+      displayGain = scrubbedPoint.netWorthBase - startPt.netWorthBase;
+      displayPct = startPt.netWorthBase > Decimal.zero
+          ? DecimalUtils.percent(displayGain, startPt.netWorthBase)
+          : null;
     } else if (series != null && series.points.length >= 2) {
-      displayGain = series.periodChangeBase;
-      displayPct = series.periodChangePercent;
+      displayGain = series.netWorthChangeBase;
+      displayPct = series.points.first.netWorthBase > Decimal.zero
+          ? series.netWorthChangePercent
+          : null;
     } else {
       displayGain = widget.portfolio.totalUnrealizedGainBase;
       displayPct = widget.portfolio.totalReturnPercent;
@@ -914,13 +946,13 @@ class _NetWorthHeroCardState extends State<_NetWorthHeroCard> {
                 percent: displayPct,
                 privacyMode: widget.settings.privacyMode,
               ),
-              CashewPill(
-                label: scrubbedPoint != null && series != null
-                    ? 'Since ${DateFormat('MMM d').format(series.points.first.date)}'
-                    : '${widget.selectedRange.label} Return',
-                color: cs.primary,
-                compact: true,
-              ),
+              if (scrubbedPoint != null && series != null)
+                CashewPill(
+                  label:
+                      'Since ${DateFormat('MMM d').format(series.points.first.date)}',
+                  color: cs.primary,
+                  compact: true,
+                ),
               if (scrubbedPoint == null &&
                   widget.portfolio.totalFxImpactBase != Decimal.zero)
                 CashewPill(

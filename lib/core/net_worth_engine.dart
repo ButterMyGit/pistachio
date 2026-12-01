@@ -45,6 +45,11 @@ class NetWorthSeriesResult {
     required this.xirrPercent,
     required this.periodChangeBase,
     required this.periodChangePercent,
+    this.periodNetWorthChangeBase,
+    this.periodNetWorthChangePercent,
+    this.periodNetDepositsBase,
+    this.periodDividendsBase,
+    this.periodRealizedGainBase,
   });
 
   final List<NetWorthPoint> points;
@@ -52,6 +57,18 @@ class NetWorthSeriesResult {
   final Decimal xirrPercent;
   final Decimal periodChangeBase;
   final Decimal periodChangePercent;
+  final Decimal? periodNetWorthChangeBase;
+  final Decimal? periodNetWorthChangePercent;
+  final Decimal? periodNetDepositsBase;
+  final Decimal? periodDividendsBase;
+  final Decimal? periodRealizedGainBase;
+
+  Decimal get netWorthChangeBase => periodNetWorthChangeBase ?? periodChangeBase;
+  Decimal get netWorthChangePercent =>
+      periodNetWorthChangePercent ?? periodChangePercent;
+  Decimal get netDepositsBase => periodNetDepositsBase ?? Decimal.zero;
+  Decimal get dividendsBase => periodDividendsBase ?? Decimal.zero;
+  Decimal get realizedGainBase => periodRealizedGainBase ?? Decimal.zero;
 }
 
 class _CashFlowEvent {
@@ -156,7 +173,12 @@ class NetWorthEngine {
       return AccountingEngine.resolveFxRate(c, base, liveFxRates);
     }
 
-    Decimal lookupPrice(Asset asset, String dayKey, bool isToday) {
+    Decimal lookupPrice(
+      Asset asset,
+      String dayKey,
+      bool isToday, {
+      bool allowLiveFallbackForPast = true,
+    }) {
       final sym = asset.symbol.trim().toUpperCase();
       if (isToday && liveQuotesBySymbol.containsKey(sym)) {
         final q = DecimalUtils.parse(liveQuotesBySymbol[sym]!.price);
@@ -172,7 +194,7 @@ class NetWorthEngine {
       if (lastKnownTradePrice.containsKey(asset.id)) {
         return lastKnownTradePrice[asset.id]!;
       }
-      if (liveQuotesBySymbol.containsKey(sym)) {
+      if (allowLiveFallbackForPast && liveQuotesBySymbol.containsKey(sym)) {
         return DecimalUtils.parse(liveQuotesBySymbol[sym]!.price);
       }
       return Decimal.zero;
@@ -373,10 +395,12 @@ class NetWorthEngine {
                     cashAmt > Decimal.zero ? cashAmt : qty * unitPrice;
                 final costFlowBase =
                     DecimalUtils.quantizeCash(costNative * fx, base);
-                // Value external inflows (including $0-cost gifts) at market value
-                // on arrival day for TWR / period return so gifts don't look like +4,900% gain!
+                // Value external inflows (including $0-cost gifts) at arrival-day
+                // historical price ONLY if known on/before arrival day (never
+                // back-project today's future live price onto an older date!).
                 final mktPrice = assetObj != null
-                    ? lookupPrice(assetObj, dayKey, isToday)
+                    ? lookupPrice(assetObj, dayKey, isToday,
+                        allowLiveFallbackForPast: false)
                     : unitPrice;
                 final mktNative =
                     mktPrice > Decimal.zero ? qty * mktPrice : costNative;
@@ -411,7 +435,8 @@ class NetWorthEngine {
                 final costNative =
                     cashAmt > Decimal.zero ? cashAmt : qty * unitPrice;
                 final mktPrice = assetObj != null
-                    ? lookupPrice(assetObj, dayKey, isToday)
+                    ? lookupPrice(assetObj, dayKey, isToday,
+                        allowLiveFallbackForPast: false)
                     : unitPrice;
                 final mktNative =
                     mktPrice > Decimal.zero ? qty * mktPrice : costNative;
@@ -531,22 +556,88 @@ class NetWorthEngine {
       2,
     );
 
-    // Annualized XIRR (Money-Weighted Return)
-    final terminalVal = allDailyPoints.last.netWorthBase.toDouble();
-    final xirrVal = _computeXirr(
-      [...xirrFlows, _CashFlowEvent(today, terminalVal)],
-    );
+    // Period-scoped Annualized XIRR (Money-Weighted Return over selected range)
+    final startPoint = effectivePoints.first;
+    final endPoint = effectivePoints.last;
+    final terminalVal = endPoint.netWorthBase.toDouble();
+    final List<_CashFlowEvent> periodXirrFlows;
+    if (range == NetWorthRange.all) {
+      periodXirrFlows = [...xirrFlows, _CashFlowEvent(today, terminalVal)];
+    } else {
+      periodXirrFlows = <_CashFlowEvent>[
+        if (startPoint.netWorthBase > Decimal.zero)
+          _CashFlowEvent(
+              startPoint.date, -startPoint.netWorthBase.toDouble()),
+        ...xirrFlows.where((f) => f.date.isAfter(startPoint.date)),
+        _CashFlowEvent(endPoint.date, terminalVal),
+      ];
+    }
+    final xirrVal = _computeXirr(periodXirrFlows);
     final xirrPct = DecimalUtils.quantize(
       Decimal.parse((xirrVal * 100.0).toStringAsFixed(4)),
       2,
     );
 
-    final startPoint = effectivePoints.first;
-    final endPoint = effectivePoints.last;
-    // True market gain over the selected period (excluding new cash deposits,
-    // withdrawals, and received gifts/transfers so deposits aren't counted as profit!).
-    final periodMarketGain =
-        (endPoint.netWorthBase - startPoint.netWorthBase) -
+    // Period-scoped Dividends & Interest
+    var periodDivs = Decimal.zero;
+    for (final act in sorted) {
+      if (range != NetWorthRange.all && act.timestamp.isBefore(rangeStart)) {
+        continue;
+      }
+      final t = ActivityType.fromDb(act.activityType);
+      if (t == ActivityType.dividend || t == ActivityType.interest) {
+        final amt = DecimalUtils.parse(act.cashAmount);
+        final fee = DecimalUtils.parse(act.fee);
+        final tax = DecimalUtils.parse(act.tax);
+        final net = amt - fee - tax;
+        if (net > Decimal.zero) {
+          final storedFx =
+              DecimalUtils.parse(act.fxRateToBase, fallback: Decimal.zero);
+          final fx = storedFx > Decimal.zero
+              ? storedFx
+              : lookupFx(act.currency, MarketDataService.dateKeyOf(act.timestamp));
+          periodDivs += DecimalUtils.quantizeCash(net * fx, base);
+        }
+      }
+    }
+
+    // Period-scoped Realized P&L via exact AccountingEngine replay
+    final fullSnap = AccountingEngine.computePortfolio(
+      accounts: accounts,
+      assets: assets,
+      activities: scopedActivities,
+      quotesBySymbol: liveQuotesBySymbol,
+      liveFxRates: liveFxRates,
+      baseCurrency: base,
+    );
+    Decimal periodRealized = fullSnap.totalRealizedGainBase;
+    if (range != NetWorthRange.all) {
+      final priorSnap = AccountingEngine.computePortfolio(
+        accounts: accounts,
+        assets: assets,
+        activities: scopedActivities,
+        quotesBySymbol: liveQuotesBySymbol,
+        liveFxRates: liveFxRates,
+        baseCurrency: base,
+        asOf: rangeStart.subtract(const Duration(milliseconds: 1)),
+      );
+      periodRealized =
+          fullSnap.totalRealizedGainBase - priorSnap.totalRealizedGainBase;
+    }
+
+    // Visual Net Worth Change (exact start-to-end difference of plotted curve)
+    final nwChangeBase = endPoint.netWorthBase - startPoint.netWorthBase;
+    final nwChangePct = startPoint.netWorthBase > Decimal.zero
+        ? DecimalUtils.percent(nwChangeBase, startPoint.netWorthBase)
+        : Decimal.zero;
+
+    // Net Deposits & Market Gain over selected period
+    final periodNetDeposits = range == NetWorthRange.all
+        ? endPoint.netInvestedBase
+        : endPoint.netInvestedBase - startPoint.netInvestedBase;
+    final periodMarketGain = range == NetWorthRange.all
+        ? endPoint.netWorthBase - endPoint.netInvestedBase
+        : (endPoint.netWorthBase - startPoint.netWorthBase) -
             (endPoint.netInvestedBase - startPoint.netInvestedBase);
 
     return NetWorthSeriesResult(
@@ -555,6 +646,11 @@ class NetWorthEngine {
       xirrPercent: xirrPct,
       periodChangeBase: periodMarketGain,
       periodChangePercent: twrPct,
+      periodNetWorthChangeBase: nwChangeBase,
+      periodNetWorthChangePercent: nwChangePct,
+      periodNetDepositsBase: periodNetDeposits,
+      periodDividendsBase: periodDivs,
+      periodRealizedGainBase: periodRealized,
     );
   }
 
