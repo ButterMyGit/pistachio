@@ -1,0 +1,3 @@
+- Added Help & Feedback section in Settings with contact email (akcysec@gmail.com)
+- Fixed automated GitHub Release APK signing and offline Android SQLite packaging
+- Pure FOSS signed release APK ready for Obtainium and IzzyOnDroid

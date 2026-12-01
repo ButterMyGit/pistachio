@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:pistachio/core/money.dart';
@@ -78,6 +79,105 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
             .showSnackBar(SnackBar(content: Text('Restore failed: $e')));
       }
     }
+  }
+
+  Future<void> _showHelpSheet() async {
+    const contactEmail = 'akcysec@gmail.com';
+    final pColors = PistachioColors.of(context);
+    final cs = Theme.of(context).colorScheme;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 26),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Theme.of(ctx).dividerColor,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Icon(Icons.help_outline_rounded, color: cs.primary),
+                const SizedBox(width: 8),
+                const Text(
+                  'Help & Feedback',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Have feedback, feature ideas, or questions about Pistachio? Reach out anytime by email:',
+              style: TextStyle(fontSize: 14, color: pColors.textMuted),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: pColors.softSurface,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.mail_outline_rounded, color: cs.primary, size: 20),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: SelectableText(
+                      contactEmail,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Close'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: () async {
+                      await Clipboard.setData(
+                          const ClipboardData(text: contactEmail));
+                      HapticFeedback.lightImpact();
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Copied $contactEmail to clipboard'),
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.copy_rounded, size: 18),
+                    label: const Text('Copy Email'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _showApiKeysDialog() async {
@@ -571,6 +671,53 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
                       ),
                       Text(
                         'Base currency (${settings.baseCurrency}), tags, pending dividends & API keys',
+                        style:
+                            TextStyle(fontSize: 12.5, color: pColors.textMuted),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Icon(Icons.chevron_right_rounded),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // 6. Help & Feedback
+          CashewCard(
+            onTap: _showHelpSheet,
+            child: Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .primary
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    Icons.help_outline_rounded,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Help & Feedback',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 15.5),
+                      ),
+                      Text(
+                        'Questions or ideas? Email akcysec@gmail.com',
                         style:
                             TextStyle(fontSize: 12.5, color: pColors.textMuted),
                         maxLines: 1,
