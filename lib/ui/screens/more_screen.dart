@@ -774,6 +774,43 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
                       }
                     },
                   ),
+                if (settings.biometricLock) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Re-lock after leaving app',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: pColors.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: const [
+                      (0, 'Instant'),
+                      (60, '1 min'),
+                      (300, '5 min'),
+                      (900, '15 min'),
+                      (1800, '30 min'),
+                    ].map((opt) {
+                      final sel = settings.lockTimeoutSeconds == opt.$1;
+                      return ChoiceChip(
+                        label: Text(opt.$2, style: const TextStyle(fontSize: 12)),
+                        showCheckmark: false,
+                        visualDensity: VisualDensity.compact,
+                        selected: sel,
+                        onSelected: (_) {
+                          HapticFeedback.selectionClick();
+                          ref.read(appSettingsProvider.notifier).update(
+                                settings.copyWith(lockTimeoutSeconds: opt.$1),
+                              );
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ],
               ],
             ),
           ),

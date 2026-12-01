@@ -38,6 +38,7 @@ class AppSettings {
     this.amoledDark = false,
     this.privacyMode = false,
     this.biometricLock = false,
+    this.lockTimeoutSeconds = 300,
     this.lastRefreshIso,
     this.defaultAccountId,
     this.homeSectionOrder = defaultHomeOrder,
@@ -58,6 +59,7 @@ class AppSettings {
   final bool amoledDark;
   final bool privacyMode;
   final bool biometricLock;
+  final int lockTimeoutSeconds;
   final String? lastRefreshIso;
   final String? defaultAccountId;
   final List<String> homeSectionOrder;
@@ -80,6 +82,7 @@ class AppSettings {
     bool? amoledDark,
     bool? privacyMode,
     bool? biometricLock,
+    int? lockTimeoutSeconds,
     String? lastRefreshIso,
     String? defaultAccountId,
     bool clearDefaultAccount = false,
@@ -101,6 +104,7 @@ class AppSettings {
       amoledDark: amoledDark ?? this.amoledDark,
       privacyMode: privacyMode ?? this.privacyMode,
       biometricLock: biometricLock ?? this.biometricLock,
+      lockTimeoutSeconds: lockTimeoutSeconds ?? this.lockTimeoutSeconds,
       lastRefreshIso: lastRefreshIso ?? this.lastRefreshIso,
       defaultAccountId: clearDefaultAccount
           ? null
@@ -140,6 +144,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
       amoledDark: prefs.getBool('amoledDark') ?? false,
       privacyMode: prefs.getBool('privacyMode') ?? false,
       biometricLock: prefs.getBool('biometricLock') ?? false,
+      lockTimeoutSeconds: prefs.getInt('lockTimeoutSeconds') ?? 300,
       lastRefreshIso: prefs.getString('lastRefreshIso'),
       defaultAccountId: prefs.getString('defaultAccountId'),
       homeSectionOrder:
@@ -167,6 +172,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
     await prefs.setBool('amoledDark', next.amoledDark);
     await prefs.setBool('privacyMode', next.privacyMode);
     await prefs.setBool('biometricLock', next.biometricLock);
+    await prefs.setInt('lockTimeoutSeconds', next.lockTimeoutSeconds);
     await prefs.setStringList('homeSectionOrder', next.homeSectionOrder);
     await prefs.setStringList(
         'hiddenHomeSections', next.hiddenHomeSections.toList());

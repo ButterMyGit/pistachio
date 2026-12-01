@@ -1064,6 +1064,10 @@ class PokemonCardService {
       if (meta == null) continue;
       final sym = asset.symbol.toUpperCase();
       final cached = existingQuotes[sym];
+      // Respect user-locked custom valuations (e.g. PriceCharting PSA 6/8 slabs)
+      if (!force && cached != null && cached.source == 'manual_curve') {
+        continue;
+      }
       if (!force &&
           cached != null &&
           now.difference(cached.updatedAt) < cacheTtl) {

@@ -1,0 +1,6 @@
+- Collectibles Trade & Flip Logger: record multi-item swaps with cash deltas, direct sales/flips, raw-to-slab grading upgrades (carrying forward raw cost + grading fees), and consignment credits or fees inside Collectibles accounts
+- Swipe right to quick-delete on Holdings and Recent Transactions (with confirmation)
+- Configurable App Lock timeout grace period (Instant, 1m, 5m default, 15m, 30m) so quick app switches do not re-lock immediately
+- Improved Price History Editor: edit Start Date and Start Price, add exact custom date/price points, and protect manually edited slab curves from raw auto-refresh overwrites
+- Fixed raw PKM: symbols appearing in Account Recent Transactions
+- Added Gradle wrapper SHA-256 verification checksum for F-Droid

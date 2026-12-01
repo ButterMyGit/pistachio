@@ -17,6 +17,7 @@ import 'package:pistachio/state/app_providers.dart';
 import 'package:pistachio/theme/cashew_icons.dart';
 import 'package:pistachio/theme/cashew_theme.dart';
 import 'package:pistachio/ui/sheets/account_editor_sheet.dart';
+import 'package:pistachio/ui/sheets/collectible_trade_sheet.dart';
 import 'package:pistachio/ui/sheets/pokemon_card_sheet.dart';
 import 'package:pistachio/ui/sheets/price_history_editor_sheet.dart';
 import 'package:pistachio/ui/sheets/quick_entry_sheet.dart';
@@ -238,6 +239,9 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
               } else if (val == 'pokemon') {
                 showAddPokemonCardSheet(context,
                     initialAccountId: widget.accountId);
+              } else if (val == 'trade_flip') {
+                showCollectibleTradeSheet(context,
+                    accountId: widget.accountId);
               }
             },
             itemBuilder: (_) => [
@@ -261,7 +265,8 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                   ],
                 ),
               ),
-              if (settings.enablePokemonTracking)
+              if (settings.enablePokemonTracking ||
+                  acct.accountType == AccountType.collectiblesBinder.dbValue)
                 const PopupMenuItem(
                   value: 'pokemon',
                   child: Row(
@@ -269,6 +274,18 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                       Icon(Icons.style_rounded, size: 20),
                       SizedBox(width: 12),
                       Text('Add Pokémon Card'),
+                    ],
+                  ),
+                ),
+              if (settings.enablePokemonTracking ||
+                  acct.accountType == AccountType.collectiblesBinder.dbValue)
+                const PopupMenuItem(
+                  value: 'trade_flip',
+                  child: Row(
+                    children: [
+                      Icon(Icons.swap_horizontal_circle_outlined, size: 20),
+                      SizedBox(width: 12),
+                      Text('Record Trade / Flip'),
                     ],
                   ),
                 ),
@@ -607,11 +624,68 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
             ),
           const SizedBox(height: 18),
 
-          // 3. Holdings inside this account
+          // 3. Collectibles quick action bar (Add Card / Trade / Flip / Grade)
+          if (acct.accountType == AccountType.collectiblesBinder.dbValue ||
+              summary.holdings.any(
+                (h) =>
+                    AssetClass.fromDb(h.asset.assetClass) ==
+                    AssetClass.collectible,
+              )) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => showAddPokemonCardSheet(
+                      context,
+                      initialAccountId: widget.accountId,
+                    ),
+                    icon: const Icon(Icons.style_rounded, size: 18),
+                    label: const Text('Add Card'),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: () => showCollectibleTradeSheet(
+                      context,
+                      accountId: widget.accountId,
+                    ),
+                    icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                    label: const Text('Trade / Flip'),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+          ],
+
+          // 4. Holdings inside this account
           CashewSectionHeader(
             title: 'Holdings (${summary.holdings.length})',
-            actionLabel: settings.enablePokemonTracking ? '+ Card' : null,
-            onAction: settings.enablePokemonTracking
+            actionLabel: settings.enablePokemonTracking &&
+                    acct.accountType !=
+                        AccountType.collectiblesBinder.dbValue &&
+                    !summary.holdings.any(
+                      (h) =>
+                          AssetClass.fromDb(h.asset.assetClass) ==
+                          AssetClass.collectible,
+                    )
+                ? '+ Card'
+                : null,
+            onAction: settings.enablePokemonTracking &&
+                    acct.accountType !=
+                        AccountType.collectiblesBinder.dbValue &&
+                    !summary.holdings.any(
+                      (h) =>
+                          AssetClass.fromDb(h.asset.assetClass) ==
+                          AssetClass.collectible,
+                    )
                 ? () => showAddPokemonCardSheet(context,
                     initialAccountId: widget.accountId)
                 : null,
@@ -637,9 +711,73 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                   .map((hc) => hc.categoryId)
                   .toSet();
 
+              final holdingLabel = pkmMeta?.shortTitle ??
+                  (h.asset.symbol.startsWith('PKM:')
+                      ? h.asset.name.split(' · ').first
+                      : h.asset.symbol);
+
               return Padding(
                 padding: const EdgeInsets.only(bottom: 10),
-                child: CashewCard(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: Dismissible(
+                    key: ValueKey('holding_${widget.accountId}_${h.asset.id}'),
+                    direction: DismissDirection.startToEnd,
+                    background: Container(
+                      alignment: Alignment.centerLeft,
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      color: pColors.loss,
+                      child: const Row(
+                        children: [
+                          Icon(Icons.delete_outline_rounded,
+                              color: Colors.white),
+                          SizedBox(width: 8),
+                          Text(
+                            'Delete',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    confirmDismiss: (_) async {
+                      HapticFeedback.mediumImpact();
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: Text('Delete $holdingLabel?'),
+                          content: const Text(
+                            'This deletes all transactions for this holding in this account.',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Cancel'),
+                            ),
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                  backgroundColor: pColors.loss),
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('Delete'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (ok != true) return false;
+                      final db = ref.read(databaseProvider);
+                      await (db.delete(db.activities)
+                            ..where((t) =>
+                                t.accountId.equals(widget.accountId) &
+                                t.assetId.equals(h.asset.id)))
+                          .go();
+                      ref.invalidate(netWorthSeriesProvider);
+                      ref.invalidate(accountNetWorthSeriesProvider);
+                      ref.invalidate(assetComparisonProvider);
+                      return true;
+                    },
+                    child: CashewCard(
                   onTap: () => _showHoldingInspector(
                     context,
                     ref,
@@ -778,10 +916,12 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                     ],
                   ),
                 ),
+              ),
+                ),
               );
             }),
 
-          // 4. Recent Account Transactions (tappable to edit!)
+          // 4. Recent Account Transactions (tappable to edit, swipe right to delete!)
           if (accountActs.isNotEmpty) ...[
             const SizedBox(height: 10),
             CashewSectionHeader(
@@ -789,10 +929,17 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
             CashewCard(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Column(
-                children: accountActs.take(10).map((act) {
+                children: accountActs.take(15).map((act) {
                   final type = ActivityType.fromDb(act.activityType);
                   final asset =
                       act.assetId != null ? assetMap[act.assetId] : null;
+                  final pkm = asset != null
+                      ? PokemonCardMeta.tryParse(asset.sectorWeightsJson)
+                      : null;
+                  final assetLabel = pkm?.shortTitle ??
+                      (asset != null && asset.symbol.startsWith('PKM:')
+                          ? asset.name.split(' · ').first
+                          : asset?.symbol);
                   final cash = DecimalUtils.parse(act.cashAmount);
                   final qty = DecimalUtils.parse(act.quantity);
                   final counterAcct = act.counterpartyAccountId != null
@@ -803,35 +950,90 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                       ? (act.accountId == widget.accountId
                           ? 'Transfer → ${counterAcct.name}'
                           : 'Transfer ← ${accountMap[act.accountId]?.name ?? 'Account'}')
-                      : (asset != null
-                          ? '${type.label} · ${asset.symbol}${act.isDrip ? ' (DRIP)' : ''}'
+                      : (assetLabel != null
+                          ? '${type.label} · $assetLabel${act.isDrip ? ' (DRIP)' : ''}'
                           : type.label);
-                  return ListTile(
-                    dense: true,
-                    onTap: () =>
-                        showQuickEntrySheet(context, existingActivity: act),
-                    title: Text(
-                      title,
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w700, fontSize: 14),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                  return Dismissible(
+                    key: ValueKey('acct_act_${act.id}'),
+                    direction: DismissDirection.startToEnd,
+                    background: Container(
+                      alignment: Alignment.centerLeft,
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      color: pColors.loss,
+                      child: const Row(
+                        children: [
+                          Icon(Icons.delete_outline_rounded,
+                              color: Colors.white),
+                          SizedBox(width: 8),
+                          Text(
+                            'Delete',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                    subtitle: Text(
-                      '${DateFormat('MMM d, yyyy').format(act.timestamp)}${act.notes.isNotEmpty ? ' · ${act.notes}' : ''}',
-                      style: TextStyle(fontSize: 11.5, color: pColors.textMuted),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: Text(
-                      cash > Decimal.zero
-                          ? DecimalUtils.formatCurrency(cash, act.currency,
-                              privacyMode: settings.privacyMode)
-                          : (qty > Decimal.zero
-                              ? '${DecimalUtils.formatQuantity(qty, maxDecimals: 6)} ${asset?.symbol ?? ''}'
-                              : '—'),
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w700, fontSize: 13.5),
+                    confirmDismiss: (_) async {
+                      HapticFeedback.mediumImpact();
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Delete Transaction?'),
+                          content: Text(title),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Cancel'),
+                            ),
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                  backgroundColor: pColors.loss),
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('Delete'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (ok != true) return false;
+                      final db = ref.read(databaseProvider);
+                      await (db.delete(db.activities)
+                            ..where((t) => t.id.equals(act.id)))
+                          .go();
+                      ref.invalidate(netWorthSeriesProvider);
+                      ref.invalidate(accountNetWorthSeriesProvider);
+                      ref.invalidate(assetComparisonProvider);
+                      return true;
+                    },
+                    child: ListTile(
+                      dense: true,
+                      onTap: () =>
+                          showQuickEntrySheet(context, existingActivity: act),
+                      title: Text(
+                        title,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 14),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        '${DateFormat('MMM d, yyyy').format(act.timestamp)}${act.notes.isNotEmpty ? ' · ${act.notes}' : ''}',
+                        style:
+                            TextStyle(fontSize: 11.5, color: pColors.textMuted),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: Text(
+                        cash > Decimal.zero
+                            ? DecimalUtils.formatCurrency(cash, act.currency,
+                                privacyMode: settings.privacyMode)
+                            : (qty > Decimal.zero
+                                ? '${DecimalUtils.formatQuantity(qty, maxDecimals: 6)} ${pkm != null || (asset?.symbol.startsWith('PKM:') ?? false) ? 'qty' : (assetLabel ?? '')}'
+                                : '—'),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 13.5),
+                      ),
                     ),
                   );
                 }).toList(),

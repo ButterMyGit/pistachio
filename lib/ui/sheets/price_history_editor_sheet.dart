@@ -219,18 +219,95 @@ class _PriceHistoryEditorSheetState
     setState(() => _recomputeYBounds());
   }
 
+  Future<void> _addCustomPointDialog() async {
+    final midDays = (_maxDate.difference(_minDate).inDays / 2).round();
+    var date = _minDate.add(Duration(days: midDays));
+    final priceCtrl = TextEditingController(
+      text: _interpolatedPriceAt(date).toStringAsFixed(2),
+    );
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Add Historical Price Point'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final picked = await showDatePicker(
+                    context: ctx,
+                    initialDate: date,
+                    firstDate: DateTime(2000, 1, 1),
+                    lastDate: _maxDate,
+                  );
+                  if (picked != null) {
+                    setDlg(() => date = DateTime(
+                        picked.year, picked.month, picked.day));
+                  }
+                },
+                icon: const Icon(Icons.calendar_today_rounded, size: 16),
+                label: Text(DateFormat('MMM d, yyyy').format(date)),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: priceCtrl,
+                autofocus: true,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'Market Value (USD)',
+                  prefixText: r'$',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final val = double.tryParse(priceCtrl.text.trim());
+                if (val != null && val >= 0) {
+                  final key = MarketDataService.dateKeyOf(date);
+                  setState(() {
+                    _anchors.removeWhere(
+                        (a) => MarketDataService.dateKeyOf(a.date) == key);
+                    _anchors.add(_PriceAnchor(date: date, price: val));
+                    _anchors.sort((a, b) => a.date.compareTo(b.date));
+                    if (date.isBefore(_minDate)) _minDate = date;
+                    _recomputeYBounds();
+                  });
+                }
+                Navigator.pop(ctx);
+              },
+              child: const Text('Add Point'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _editAnchorDialog(int idx) async {
     final anchor = _anchors[idx];
     final priceCtrl =
         TextEditingController(text: anchor.price.toStringAsFixed(2));
     var date = anchor.date;
-    final isEndpoint = idx == 0 || idx == _anchors.length - 1;
+    final isStart = idx == 0;
+    final isToday = idx == _anchors.length - 1;
 
     final updated = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
-          title: Text(DateFormat('MMM d, yyyy').format(date)),
+          title: Text(isStart
+              ? 'Start Point · ${DateFormat('MMM d, yyyy').format(date)}'
+              : (isToday
+                  ? 'Current Value (Today)'
+                  : DateFormat('MMM d, yyyy').format(date))),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -239,22 +316,31 @@ class _PriceHistoryEditorSheetState
                 autofocus: true,
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'Price (USD)',
+                decoration: InputDecoration(
+                  labelText: isStart
+                      ? 'Market Value on Start Date (USD)'
+                      : (isToday
+                          ? 'Current Market Value (USD)'
+                          : 'Price (USD)'),
                   prefixText: r'$',
                 ),
               ),
-              if (!isEndpoint) ...[
+              if (!isToday) ...[
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
                   onPressed: () async {
                     final picked = await showDatePicker(
                       context: ctx,
                       initialDate: date,
-                      firstDate: _minDate.add(const Duration(days: 1)),
+                      firstDate: isStart
+                          ? DateTime(2000, 1, 1)
+                          : _minDate.add(const Duration(days: 1)),
                       lastDate: _maxDate.subtract(const Duration(days: 1)),
                     );
-                    if (picked != null) setDlg(() => date = picked);
+                    if (picked != null) {
+                      setDlg(() => date =
+                          DateTime(picked.year, picked.month, picked.day));
+                    }
                   },
                   icon: const Icon(Icons.calendar_today_rounded, size: 16),
                   label: Text(DateFormat('MMM d, yyyy').format(date)),
@@ -263,7 +349,7 @@ class _PriceHistoryEditorSheetState
             ],
           ),
           actions: [
-            if (!isEndpoint)
+            if (!isStart && !isToday)
               TextButton(
                 onPressed: () {
                   setState(() {
@@ -286,6 +372,7 @@ class _PriceHistoryEditorSheetState
                   setState(() {
                     _anchors[idx] = _PriceAnchor(date: date, price: val);
                     _anchors.sort((a, b) => a.date.compareTo(b.date));
+                    _minDate = _anchors.first.date;
                     _recomputeYBounds();
                   });
                 }
@@ -531,14 +618,21 @@ class _PriceHistoryEditorSheetState
                                       style: OutlinedButton.styleFrom(
                                         visualDensity: VisualDensity.compact,
                                       ),
-                                      onPressed: _fillMonthlyPoints,
-                                      icon: const Icon(
-                                          Icons.auto_graph_rounded,
+                                      onPressed: _addCustomPointDialog,
+                                      icon: const Icon(Icons.add_rounded,
                                           size: 17),
-                                      label: const Text('Add Monthly Points'),
+                                      label: const Text('Add Point'),
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
+                                  const SizedBox(width: 6),
+                                  OutlinedButton(
+                                    style: OutlinedButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                    onPressed: _fillMonthlyPoints,
+                                    child: const Text('Monthly'),
+                                  ),
+                                  const SizedBox(width: 6),
                                   OutlinedButton(
                                     style: OutlinedButton.styleFrom(
                                       visualDensity: VisualDensity.compact,

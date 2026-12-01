@@ -575,7 +575,10 @@ class HomeScreen extends ConsumerWidget {
                               ? PokemonCardMeta.tryParse(
                                   asset.sectorWeightsJson)
                               : null;
-                          final assetLabel = pkm?.shortTitle ?? asset?.symbol;
+                          final assetLabel = pkm?.shortTitle ??
+                              (asset != null && asset.symbol.startsWith('PKM:')
+                                  ? asset.name.split(' · ').first
+                                  : asset?.symbol);
                           final pkmThumb = pkm?.resolvedImageUrl;
 
                           final trailingText = amt > Decimal.zero
@@ -585,85 +588,144 @@ class HomeScreen extends ConsumerWidget {
                                   privacyMode: settings.privacyMode,
                                 )
                               : (qty > Decimal.zero
-                                  ? (pkm != null
+                                  ? (pkm != null ||
+                                          (asset?.symbol.startsWith('PKM:') ??
+                                              false)
                                       ? '×${DecimalUtils.formatQuantity(qty, privacyMode: settings.privacyMode)}'
-                                      : '${DecimalUtils.formatQuantity(qty, maxDecimals: 4, privacyMode: settings.privacyMode)} ${asset?.symbol ?? ''}')
+                                      : '${DecimalUtils.formatQuantity(qty, maxDecimals: 4, privacyMode: settings.privacyMode)} ${assetLabel ?? ''}')
                                   : '—');
+                          final rowTitle = assetLabel != null
+                              ? '${type.label} · $assetLabel'
+                              : type.label;
 
-                          return ListTile(
-                            onTap: () => showQuickEntrySheet(
-                              context,
-                              existingActivity: act,
-                            ),
-                            leading: pkmThumb != null
-                                ? Container(
-                                    width: 40,
-                                    height: 40,
-                                    padding: const EdgeInsets.all(2),
-                                    decoration: BoxDecoration(
-                                      color: pColors.softSurface,
-                                      borderRadius: BorderRadius.circular(12),
+                          return Dismissible(
+                            key: ValueKey('home_act_${act.id}'),
+                            direction: DismissDirection.startToEnd,
+                            background: Container(
+                              alignment: Alignment.centerLeft,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 20),
+                              color: pColors.loss,
+                              child: const Row(
+                                children: [
+                                  Icon(Icons.delete_outline_rounded,
+                                      color: Colors.white),
+                                  SizedBox(width: 8),
+                                  Text(
+                                    'Delete',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w700,
                                     ),
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: Image.network(
-                                        pkmThumb,
-                                        fit: BoxFit.contain,
-                                        errorBuilder: (_, __, ___) =>
-                                            CashewIcons.badge(
-                                          AssetClass.collectible.defaultIcon,
-                                          color: acct != null
-                                              ? Color(acct.colorValue)
-                                              : cs.primary,
-                                          size: 36,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            confirmDismiss: (_) async {
+                              HapticFeedback.mediumImpact();
+                              final ok = await showDialog<bool>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  title: const Text('Delete Transaction?'),
+                                  content: Text(rowTitle),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(ctx, false),
+                                      child: const Text('Cancel'),
+                                    ),
+                                    FilledButton(
+                                      style: FilledButton.styleFrom(
+                                          backgroundColor: pColors.loss),
+                                      onPressed: () => Navigator.pop(ctx, true),
+                                      child: const Text('Delete'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (ok != true) return false;
+                              final db = ref.read(databaseProvider);
+                              await (db.delete(db.activities)
+                                    ..where((t) => t.id.equals(act.id)))
+                                  .go();
+                              ref.invalidate(netWorthSeriesProvider);
+                              ref.invalidate(accountNetWorthSeriesProvider);
+                              ref.invalidate(assetComparisonProvider);
+                              return true;
+                            },
+                            child: ListTile(
+                              onTap: () => showQuickEntrySheet(
+                                context,
+                                existingActivity: act,
+                              ),
+                              leading: pkmThumb != null
+                                  ? Container(
+                                      width: 40,
+                                      height: 40,
+                                      padding: const EdgeInsets.all(2),
+                                      decoration: BoxDecoration(
+                                        color: pColors.softSurface,
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(8),
+                                        child: Image.network(
+                                          pkmThumb,
+                                          fit: BoxFit.contain,
+                                          errorBuilder: (_, __, ___) =>
+                                              CashewIcons.badge(
+                                            AssetClass.collectible.defaultIcon,
+                                            color: acct != null
+                                                ? Color(acct.colorValue)
+                                                : cs.primary,
+                                            size: 36,
+                                          ),
                                         ),
                                       ),
+                                    )
+                                  : CashewIcons.badge(
+                                      asset != null
+                                          ? AssetClass.fromDb(asset.assetClass)
+                                              .defaultIcon
+                                          : 'cash-bill-dollar.png',
+                                      color: acct != null
+                                          ? Color(acct.colorValue)
+                                          : cs.primary,
+                                      size: 40,
                                     ),
-                                  )
-                                : CashewIcons.badge(
-                                    asset != null
-                                        ? AssetClass.fromDb(asset.assetClass)
-                                            .defaultIcon
-                                        : 'cash-bill-dollar.png',
-                                    color: acct != null
-                                        ? Color(acct.colorValue)
-                                        : cs.primary,
-                                    size: 40,
-                                  ),
-                            title: Text(
-                              assetLabel != null
-                                  ? '${type.label} · $assetLabel'
-                                  : type.label,
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w700),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            subtitle: Text(
-                              '${acct?.name ?? ''} · ${DateFormat('MMM d').format(act.timestamp)}'
-                              '${qty > Decimal.zero ? ' · ×${DecimalUtils.formatQuantity(qty, privacyMode: settings.privacyMode)}' : ''}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            trailing: Text(
-                              trailingText,
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 14.5,
-                                color: switch (type) {
-                                  ActivityType.dividend ||
-                                  ActivityType.interest ||
-                                  ActivityType.credit ||
-                                  ActivityType.deposit ||
-                                  ActivityType.sell =>
-                                    pColors.gain,
-                                  ActivityType.fee ||
-                                  ActivityType.tax ||
-                                  ActivityType.withdrawal ||
-                                  ActivityType.buy =>
-                                    pColors.loss,
-                                  _ => cs.onSurface,
-                                },
+                              title: Text(
+                                rowTitle,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              subtitle: Text(
+                                '${acct?.name ?? ''} · ${DateFormat('MMM d').format(act.timestamp)}'
+                                '${qty > Decimal.zero ? ' · ×${DecimalUtils.formatQuantity(qty, privacyMode: settings.privacyMode)}' : ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              trailing: Text(
+                                trailingText,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14.5,
+                                  color: switch (type) {
+                                    ActivityType.dividend ||
+                                    ActivityType.interest ||
+                                    ActivityType.credit ||
+                                    ActivityType.deposit ||
+                                    ActivityType.sell =>
+                                      pColors.gain,
+                                    ActivityType.fee ||
+                                    ActivityType.tax ||
+                                    ActivityType.withdrawal ||
+                                    ActivityType.buy =>
+                                      pColors.loss,
+                                    _ => cs.onSurface,
+                                  },
+                                ),
                               ),
                             ),
                           );

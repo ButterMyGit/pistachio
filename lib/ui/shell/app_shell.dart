@@ -23,6 +23,7 @@ class _AppShellState extends ConsumerState<AppShell>
   int _tabIndex = 0;
   bool _unlocked = true;
   bool _checkedInitialLock = false;
+  DateTime? _pausedAt;
 
   @override
   void initState() {
@@ -38,11 +39,22 @@ class _AppShellState extends ConsumerState<AppShell>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused &&
-        ref.read(appSettingsProvider).biometricLock) {
-      setState(() => _unlocked = false);
-    } else if (state == AppLifecycleState.resumed && !_unlocked) {
-      _authenticate();
+    final settings = ref.read(appSettingsProvider);
+    if (!settings.biometricLock) return;
+    if (state == AppLifecycleState.paused) {
+      _pausedAt ??= DateTime.now();
+    } else if (state == AppLifecycleState.resumed) {
+      final pausedAt = _pausedAt;
+      _pausedAt = null;
+      if (_unlocked && pausedAt != null) {
+        final elapsed = DateTime.now().difference(pausedAt).inSeconds;
+        if (elapsed >= settings.lockTimeoutSeconds) {
+          setState(() => _unlocked = false);
+          _authenticate();
+        }
+      } else if (!_unlocked) {
+        _authenticate();
+      }
     }
   }
 

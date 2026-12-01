@@ -685,8 +685,11 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
                                       ? PokemonCardMeta.tryParse(
                                           asset.sectorWeightsJson)
                                       : null;
-                                  final assetLabel =
-                                      pkm?.shortTitle ?? asset?.symbol;
+                                  final assetLabel = pkm?.shortTitle ??
+                                      (asset != null &&
+                                              asset.symbol.startsWith('PKM:')
+                                          ? asset.name.split(' · ').first
+                                          : asset?.symbol);
                                   final pkmThumb = pkm?.resolvedImageUrl;
 
                                   final titleStr =
@@ -697,7 +700,66 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
                                               ? '${type.label} · $assetLabel${act.isDrip ? ' (DRIP)' : ''}'
                                               : type.label);
 
-                                  return ListTile(
+                                  return Dismissible(
+                                    key: ValueKey('tx_act_${act.id}'),
+                                    direction: DismissDirection.startToEnd,
+                                    background: Container(
+                                      alignment: Alignment.centerLeft,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 20),
+                                      color: pColors.loss,
+                                      child: const Row(
+                                        children: [
+                                          Icon(Icons.delete_outline_rounded,
+                                              color: Colors.white),
+                                          SizedBox(width: 8),
+                                          Text(
+                                            'Delete',
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    confirmDismiss: (_) async {
+                                      HapticFeedback.mediumImpact();
+                                      final ok = await showDialog<bool>(
+                                        context: context,
+                                        builder: (ctx) => AlertDialog(
+                                          title:
+                                              const Text('Delete Transaction?'),
+                                          content: Text(titleStr),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () =>
+                                                  Navigator.pop(ctx, false),
+                                              child: const Text('Cancel'),
+                                            ),
+                                            FilledButton(
+                                              style: FilledButton.styleFrom(
+                                                  backgroundColor:
+                                                      pColors.loss),
+                                              onPressed: () =>
+                                                  Navigator.pop(ctx, true),
+                                              child: const Text('Delete'),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                      if (ok != true) return false;
+                                      final db = ref.read(databaseProvider);
+                                      await (db.delete(db.activities)
+                                            ..where((t) => t.id.equals(act.id)))
+                                          .go();
+                                      ref.invalidate(netWorthSeriesProvider);
+                                      ref.invalidate(
+                                          accountNetWorthSeriesProvider);
+                                      ref.invalidate(assetComparisonProvider);
+                                      return true;
+                                    },
+                                    child: ListTile(
                                     onTap: () => showQuickEntrySheet(
                                       context,
                                       existingActivity: act,
@@ -792,6 +854,7 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
                                         },
                                       ),
                                     ),
+                                  ),
                                   );
                                 }).toList(),
                               ),
