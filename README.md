@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/images/pistachio_logo.png" alt="Pistachio Logo" width="110" />
   <h1>Pistachio</h1>
-  <p><strong>A calm, local-first Android investment portfolio tracker — zero accounts, zero subscriptions, exact-decimal math.</strong></p>
+  <p><strong>A local-first Android investment portfolio tracker with no cloud logins, zero subscriptions, and a relaxing, yet useful interface.</strong></p>
 
   <p>
     <a href="https://github.com/ButterMyGit/pistachio/releases"><img src="https://img.shields.io/github/v/release/ButterMyGit/pistachio?style=for-the-badge&color=63A355&label=Release" alt="Latest Release" /></a>
@@ -16,7 +16,7 @@
 
 ---
 
-Pistachio combines the warm, tactile Material You feel of [Cashew](https://github.com/jameskokoska/Cashew) with a serious, exact-decimal double-entry investment ledger inspired by [Wealthfolio](https://github.com/afadil/wealthfolio). All data stays in an on-device SQLite database you own and can back up anytime.
+Pistachio combines the warm, tactile Material You feel of [Cashew](https://github.com/jameskokoska/Cashew) with an interface suitable for double-entry investment ledgers. All of your data stays in an on-device SQLite database you own and can back up anytime, and no data is collected.
 
 ## Screenshots
 
@@ -34,16 +34,16 @@ Pistachio combines the warm, tactile Material You feel of [Cashew](https://githu
 
 ## Key Features
 
-- **100% Local-First & Private**: Everything lives on-device in SQLite (Drift). No cloud sign-up, no analytics SDKs, no subscriptions. Includes 1-tap **Privacy Blur Mode** and **Biometric / PIN Lock**.
+- **100% Local-First & Private**: Everything lives on-device in SQLite (Drift). There are no cloud sign-ups, no analytics SDKs, or subscriptions. Includes 1-tap **Privacy Blur Mode** and **Biometric / PIN Lock**.
 - **Built-in Demo Mode**: Test-drive a realistic 14-month multi-asset portfolio (ETFs, stocks, crypto, physical gold, dividends, tags) offline with 1 tap — safely stashes and restores your real portfolio automatically.
 - **Zero-Dust Exact-Decimal Double-Entry Ledger**: Arbitrary-precision `Decimal` / `Rational` accounting stored as exact strings with quantized minor-unit cash legs and FIFO / Average Cost / Specific Lot cost basis.
-- **Multi-Asset & Multi-Currency**: Track **Stocks & ETFs**, **Crypto**, **Physical Precious Metals** (weight, purity/karat, spot melt value & dealer premium), **Multi-Currency Cash**, and optional opt-in **Collectibles** — with separated Native Asset P&L vs. FX Currency Impact.
+- **Multi-Asset & Multi-Currency**: Track **Stocks & ETFs**, **Crypto**, **Physical Precious Metals** (weight, purity/karat, spot melt value & dealer premium), **Multi-Currency Cash**, and optional opt-in **Collectibles** — with separated Native Asset P&L vs. FX Currency Impact. (I love Pokémon, what can I say? You can turn it on in the Advanced settings).
 - **Interactive Analytics**:
   - Press-and-drag scrubbing on **Historical Net Worth vs. Net Invested** (`1W`, `1M`, `3M`, `YTD`, `1Y`, `ALL`) with market-only TWR & XIRR.
   - **Searchable Asset Performance Comparison** across up to 6 holdings at once.
   - **Portfolio Breakdown** donut by Asset Class, **ETF Look-Through GICS Sectors**, Account, Currency, and custom Tags.
   - Customizable Home & Analytics section ordering.
-- **Brokerage & Exchange Importers**: Wealthfolio ZIP, Charles Schwab CSV, Robinhood Activity CSV, Kraken Ledgers/Trades CSV (with multi-leg `refid` pairing), and Generic CSV column mapper with SHA-256 deduplication.
+- **Brokerage & Exchange Importers**: Wealthfolio ZIP, Charles Schwab CSV, Robinhood Activity CSV, Kraken Ledgers/Trades CSV (with multi-leg `refid` pairing), and Generic CSV column mapper with SHA-256 deduplication. More to come soon!
 - **Zero-Config Free Market Feeds**: Yahoo Finance, Kraken, ECB (Frankfurter) historical & live FX, Gold-API spot prices, plus automatic ex-dividend & split detection.
 - **Portable Backups**: Export/restore consistent `.sqlite` snapshots (save locally or share directly to Drive, Nextcloud, Proton Drive, or Syncthing) and export human-readable JSON — 100% pure FOSS with zero proprietary Google Play Services SDKs.
 
@@ -83,5 +83,6 @@ flutter build apk --release --target-platform android-arm64
 
 ## Credits & Attribution
 
+- Built by [ButterMyGit](https://github.com/ButterMyGit) with 
 - UI design language, icons, and typography inspired by **[Cashew](https://github.com/jameskokoska/Cashew)** (GPL-3.0). See [NOTICE](NOTICE) for full asset attributions.
 - Portfolio accounting & analytics concepts inspired by **[Wealthfolio](https://github.com/afadil/wealthfolio)**.
