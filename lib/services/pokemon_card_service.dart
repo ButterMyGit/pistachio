@@ -46,6 +46,15 @@ class PokemonCardMeta {
   final bool isSealed;
   final String? sealedKind; // PC ETB, ETB, Booster Box, Booster Bundle, Case, ...
 
+  /// Raw cards and low-grade slabs (grade ≤ 6, e.g. PSA 6) track raw market
+  /// prices just like regular ungraded cards.
+  bool get tracksRawPrice {
+    if (isSealed) return false;
+    if (!isGraded) return true;
+    final g = double.tryParse((grade ?? '').trim());
+    return g != null && g <= 6.0;
+  }
+
   String get shortTitle => isSealed
       ? cardName
       : (number.isNotEmpty ? '$cardName #$number' : cardName);
@@ -806,13 +815,17 @@ class PokemonCardService {
   }
 
   /// Fetch live market price (USD) for a card or sealed product.
+  /// Raw cards and low-grade slabs (PSA/CGC/BGS/SGC ≤ 6) track live TCGplayer
+  /// raw market prices (preferring TCGCSV's daily TCGplayer mirror over TCGdex).
   Future<({Decimal price, String source, Map<String, Decimal> history})?>
       fetchCardValuation(PokemonCardMeta meta) async {
-    // 1. Direct TCGCSV lookup when groupId + tcgplayerId are known (works for BOTH sealed & cards!)
+    final useRaw = meta.tracksRawPrice;
+
+    // 1. Direct TCGCSV lookup when groupId + tcgplayerId are known (sealed & raw/≤6 cards!)
     if (meta.tcgcsvGroupId != null &&
         meta.tcgplayerId != null &&
         meta.tcgplayerId!.isNotEmpty &&
-        !meta.isGraded) {
+        (meta.isSealed || useRaw)) {
       final tcgcsvVal = await _fetchFromTcgCsvPrice(
         meta.tcgcsvGroupId!,
         int.tryParse(meta.tcgplayerId!) ?? -1,
@@ -821,7 +834,7 @@ class PokemonCardService {
       if (tcgcsvVal != null) return tcgcsvVal;
     }
 
-    // 2. Sealed product fallback via searchSealed
+    // 2. Sealed product lookup via TCGCSV searchSealed (daily TCGplayer mirror)
     if (meta.isSealed) {
       final sealedHits = await searchSealed(meta.cardName);
       for (final h in sealedHits) {
@@ -837,23 +850,26 @@ class PokemonCardService {
       return null;
     }
 
-    // 3. Graded slab -> PokemonPriceTracker API (if key provided)
-    if (meta.isGraded &&
-        priceTrackerApiKey != null &&
-        priceTrackerApiKey!.isNotEmpty) {
-      final graded = await _fetchFromPriceTracker(meta);
-      if (graded != null) return graded;
+    // 3. High-grade slabs (grade > 6, e.g. PSA 7/8/9/10) -> PokemonPriceTracker API only.
+    // Never fall through to raw prices and overwrite a PSA 8/9/10 slab valuation!
+    if (meta.isGraded && !useRaw) {
+      if (priceTrackerApiKey != null && priceTrackerApiKey!.isNotEmpty) {
+        return _fetchFromPriceTracker(meta);
+      }
+      return null;
     }
 
-    // 4. Raw card with specific condition -> JustTCG API (if key provided)
-    if (!meta.isGraded &&
-        justTcgApiKey != null &&
-        justTcgApiKey!.isNotEmpty) {
+    // 4. Raw card (or PSA ≤ 6 slab) with JustTCG API key (condition-aware TCGplayer pricing)
+    if (justTcgApiKey != null && justTcgApiKey!.isNotEmpty) {
       final jtcg = await _fetchFromJustTcg(meta);
       if (jtcg != null) return jtcg;
     }
 
-    // 5. Zero-config default: TCGdex v2 (live TCGplayer USD market prices!)
+    // 5. Direct TCGCSV daily TCGplayer mirror by set + card number/name (most accurate zero-config TCGplayer price!)
+    final tcgcsvDirect = await _lookupCardOnTcgCsv(meta);
+    if (tcgcsvDirect != null) return tcgcsvDirect;
+
+    // 6. Fallback: TCGdex v2 (TCGplayer USD market prices)
     final detail = await fetchTcgDexCardDetail(meta.cardId);
     if (detail != null && detail.tcgplayerPrices.isNotEmpty) {
       final chosen = detail.tcgplayerPrices[meta.printing] ??
@@ -866,6 +882,60 @@ class PokemonCardService {
     }
 
     return null;
+  }
+
+  /// Resolves a raw card (or PSA ≤ 6) on TCGCSV's daily TCGplayer mirror using
+  /// its set name + card number/name for accurate live TCGplayer marketPrice.
+  Future<({Decimal price, String source, Map<String, Decimal> history})?>
+      _lookupCardOnTcgCsv(PokemonCardMeta meta) async {
+    try {
+      final groups = await _getTcgCsvGroups();
+      if (groups.isEmpty) return null;
+      final setTokens = _expandCollectorTokens(meta.setName)
+          .where((t) => t.length >= 2 && t != 'pokemon' && t != 'sv' && t != 'swsh')
+          .toList();
+      if (setTokens.isEmpty) return null;
+
+      final matchingGroups = groups.where((g) {
+        final gn = g.name.toLowerCase();
+        return setTokens.every((t) => gn.contains(t));
+      }).take(2).toList();
+      if (matchingGroups.isEmpty) return null;
+
+      final numClean = meta.number.trim().split('/').first.toLowerCase();
+      final nameTokens = _expandCollectorTokens(meta.cardName)
+          .where((t) => t.length >= 3)
+          .take(2)
+          .toList();
+
+      for (final g in matchingGroups) {
+        final hits = await _fetchTcgCsvGroupItems(
+          g,
+          sealedOnly: false,
+          filterTokens: numClean.isNotEmpty ? [numClean] : nameTokens,
+        );
+        for (final h in hits) {
+          final hNum = h.number.trim().split('/').first.toLowerCase();
+          final nameMatches = nameTokens.isEmpty ||
+              nameTokens.every((t) => h.name.toLowerCase().contains(t));
+          if ((numClean.isEmpty || hNum == numClean) && nameMatches) {
+            final chosen = h.tcgplayerPrices[meta.printing] ??
+                h.tcgplayerPrices['holofoil'] ??
+                h.tcgplayerPrices.values.firstOrNull;
+            if (chosen != null && chosen > Decimal.zero) {
+              return (
+                price: chosen,
+                source: 'tcgcsv_tcgplayer',
+                history: const <String, Decimal>{},
+              );
+            }
+          }
+        }
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<({Decimal price, String source, Map<String, Decimal> history})?>
@@ -1064,8 +1134,12 @@ class PokemonCardService {
       if (meta == null) continue;
       final sym = asset.symbol.toUpperCase();
       final cached = existingQuotes[sym];
-      // Respect user-locked custom valuations (e.g. PriceCharting PSA 6/8 slabs)
-      if (!force && cached != null && cached.source == 'manual_curve') {
+      // Respect user-locked custom valuations on high-grade slabs (PSA 7-10),
+      // while allowing raw cards, sealed products, and PSA ≤ 6 slabs to refresh live!
+      if (!force &&
+          cached != null &&
+          cached.source == 'manual_curve' &&
+          !meta.tracksRawPrice) {
         continue;
       }
       if (!force &&

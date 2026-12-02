@@ -42,6 +42,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
   int? _notesCol;
   int? _marketPriceCol;
   int? _metadataCol;
+  int? _priceHistoryCol;
   bool _replaceAccountActivities = false;
   bool _busy = false;
 
@@ -210,6 +211,10 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
             ['market'],
           );
           _metadataCol = findCol(['metadata', 'meta', 'metadata_json'], ['meta']);
+          _priceHistoryCol = findCol(
+            ['price_history', 'price history', 'history'],
+            ['history'],
+          );
           _preview = null;
           _wfPreview = null;
         });
@@ -272,6 +277,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
         notesCol: _notesCol,
         marketPriceCol: _marketPriceCol,
         metadataCol: _metadataCol,
+        priceHistoryCol: _priceHistoryCol,
         defaultCurrency: ref.read(appSettingsProvider).baseCurrency,
         defaultAssetClass: inferredClass,
       ),

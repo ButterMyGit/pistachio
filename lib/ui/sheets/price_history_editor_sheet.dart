@@ -42,6 +42,92 @@ class _PriceAnchor {
   double price;
 }
 
+/// Fritsch-Carlson monotone cubic Hermite spline evaluator.
+/// Produces smooth, natural market curves through every anchor point without
+/// overshooting below zero or creating wild loops between uneven date intervals.
+class _MonotoneSpline {
+  _MonotoneSpline(List<double> xs, List<double> ys)
+      : _xs = xs,
+        _ys = ys,
+        _m = _computeTangents(xs, ys);
+
+  final List<double> _xs;
+  final List<double> _ys;
+  final List<double> _m;
+
+  static List<double> _computeTangents(List<double> x, List<double> y) {
+    final n = x.length;
+    if (n <= 1) return List<double>.filled(n, 0);
+    final d = List<double>.filled(n - 1, 0);
+    for (var i = 0; i < n - 1; i++) {
+      final dx = x[i + 1] - x[i];
+      d[i] = dx.abs() < 1e-9 ? 0.0 : (y[i + 1] - y[i]) / dx;
+    }
+    final m = List<double>.filled(n, 0);
+    m[0] = d[0];
+    m[n - 1] = d[n - 2];
+    for (var i = 1; i < n - 1; i++) {
+      if (d[i - 1] * d[i] <= 0) {
+        m[i] = 0;
+      } else {
+        final w1 = 2 * (x[i + 1] - x[i]) + (x[i] - x[i - 1]);
+        final w2 = (x[i + 1] - x[i]) + 2 * (x[i] - x[i - 1]);
+        m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]);
+      }
+    }
+    for (var i = 0; i < n - 1; i++) {
+      if (d[i].abs() < 1e-9) {
+        m[i] = 0;
+        m[i + 1] = 0;
+      } else {
+        final alpha = m[i] / d[i];
+        final beta = m[i + 1] / d[i];
+        final h = math.sqrt(alpha * alpha + beta * beta);
+        if (h > 3.0) {
+          final t = 3.0 / h;
+          m[i] = t * alpha * d[i];
+          m[i + 1] = t * beta * d[i];
+        }
+      }
+    }
+    return m;
+  }
+
+  double evaluate(double qx) {
+    final n = _xs.length;
+    if (n == 0) return 0;
+    if (n == 1 || qx <= _xs.first) return _ys.first;
+    if (qx >= _xs.last) return _ys.last;
+
+    var lo = 0;
+    var hi = n - 2;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      if (qx < _xs[mid]) {
+        hi = mid - 1;
+      } else if (qx > _xs[mid + 1]) {
+        lo = mid + 1;
+      } else {
+        lo = mid;
+        break;
+      }
+    }
+    final i = lo.clamp(0, n - 2);
+    final h = _xs[i + 1] - _xs[i];
+    if (h.abs() < 1e-9) return _ys[i];
+    final t = ((qx - _xs[i]) / h).clamp(0.0, 1.0);
+    final t2 = t * t;
+    final t3 = t2 * t;
+    final h00 = 2 * t3 - 3 * t2 + 1;
+    final h10 = t3 - 2 * t2 + t;
+    final h01 = -2 * t3 + 3 * t2;
+    final h11 = t3 - t2;
+    final val =
+        h00 * _ys[i] + h10 * h * _m[i] + h01 * _ys[i + 1] + h11 * h * _m[i + 1];
+    return math.max(0.0, val);
+  }
+}
+
 class _PriceHistoryEditorSheet extends ConsumerStatefulWidget {
   const _PriceHistoryEditorSheet({
     required this.asset,
@@ -54,7 +140,7 @@ class _PriceHistoryEditorSheet extends ConsumerStatefulWidget {
   final Asset asset;
   final String displayTitle;
   final DateTime startDate;
-  final double startPrice;
+  final double startPrice; // Cost basis for display reference ONLY (never market value!)
   final double currentPrice;
 
   @override
@@ -67,12 +153,13 @@ class _PriceHistoryEditorSheetState
   List<_PriceAnchor> _anchors = [];
   bool _loading = true;
   bool _saving = false;
+  int? _selectedIndex;
   int? _draggingIndex;
   double _yMaxScale = 100;
   double _yMinScale = 0;
 
-  late final DateTime _minDate;
-  late final DateTime _maxDate;
+  late DateTime _minDate;
+  late DateTime _maxDate;
 
   @override
   void initState() {
@@ -97,12 +184,16 @@ class _PriceHistoryEditorSheetState
           ..where((t) => t.symbol.equals(sym)))
         .get();
 
-    // Prefer user-defined anchors if present; otherwise load non-interpolated points
+    // Prefer user-defined anchors if present; otherwise load real market history
+    // (explicitly skipping legacy 'cost_basis' rows since paid price != market value!)
     final manualAnchors =
         rows.where((r) => r.source == 'manual_anchor').toList();
     final sourceRows = manualAnchors.isNotEmpty
         ? manualAnchors
-        : rows.where((r) => r.source != 'manual_interp').toList();
+        : rows
+            .where((r) =>
+                r.source != 'manual_interp' && r.source != 'cost_basis')
+            .toList();
 
     final map = <String, double>{};
     for (final r in sourceRows) {
@@ -110,34 +201,42 @@ class _PriceHistoryEditorSheetState
       if (p != null && p >= 0) map[r.dateKey] = p;
     }
 
-    final startKey = MarketDataService.dateKeyOf(_minDate);
-    final endKey = MarketDataService.dateKeyOf(_maxDate);
-    final fallbackStart = widget.startPrice > 0
-        ? widget.startPrice
-        : (widget.currentPrice > 0 ? widget.currentPrice : 50.0);
-    final fallbackEnd = widget.currentPrice > 0
-        ? widget.currentPrice
-        : fallbackStart;
-
-    map.putIfAbsent(startKey, () => fallbackStart);
-    map.putIfAbsent(endKey, () => fallbackEnd);
-
     final loaded = <_PriceAnchor>[];
     for (final e in map.entries) {
       final dt = DateTime.tryParse(e.key);
       if (dt == null) continue;
       final d = DateTime(dt.year, dt.month, dt.day);
-      if (!d.isBefore(_minDate) && !d.isAfter(_maxDate)) {
+      if (!d.isAfter(_maxDate)) {
         loaded.add(_PriceAnchor(date: d, price: e.value));
       }
     }
     loaded.sort((a, b) => a.date.compareTo(b.date));
 
-    // If there are too many daily API rows (>16), downsample to ~8 editable handles
+    // Seed clean market-value endpoints ONLY if missing — never use costBasis as market value!
+    final marketFallback = widget.currentPrice > 0
+        ? widget.currentPrice
+        : (loaded.isNotEmpty
+            ? loaded.last.price
+            : (widget.startPrice > 0 ? widget.startPrice : 50.0));
+    final endKey = MarketDataService.dateKeyOf(_maxDate);
+
+    if (loaded.isEmpty) {
+      loaded.add(_PriceAnchor(date: _minDate, price: marketFallback));
+      loaded.add(_PriceAnchor(date: _maxDate, price: marketFallback));
+    } else {
+      if (MarketDataService.dateKeyOf(loaded.last.date) != endKey) {
+        loaded.add(_PriceAnchor(date: _maxDate, price: marketFallback));
+      }
+      if (loaded.length == 1) {
+        loaded.insert(0, _PriceAnchor(date: _minDate, price: loaded.first.price));
+      }
+    }
+
+    // If there are too many daily API rows (>16), downsample to ~10 editable handles
     if (loaded.length > 16 && manualAnchors.isEmpty) {
-      final step = (loaded.length - 1) / 7.0;
+      final step = (loaded.length - 1) / 9.0;
       final sampled = <_PriceAnchor>[];
-      for (var i = 0; i < 8; i++) {
+      for (var i = 0; i < 10; i++) {
         sampled.add(loaded[(i * step).round().clamp(0, loaded.length - 1)]);
       }
       loaded
@@ -145,9 +244,17 @@ class _PriceHistoryEditorSheetState
         ..addAll(sampled);
     }
 
+    loaded.sort((a, b) => a.date.compareTo(b.date));
+    if (loaded.first.date.isBefore(_minDate)) {
+      _minDate = loaded.first.date;
+    } else if (loaded.isNotEmpty) {
+      _minDate = loaded.first.date;
+    }
+
     if (mounted) {
       setState(() {
         _anchors = loaded;
+        _selectedIndex = loaded.isNotEmpty ? loaded.length - 1 : null;
         _recomputeYBounds();
         _loading = false;
       });
@@ -163,27 +270,28 @@ class _PriceHistoryEditorSheetState
     final prices = _anchors.map((a) => a.price).toList();
     final hi = prices.reduce(math.max);
     final lo = prices.reduce(math.min);
-    final span = math.max(hi - lo, math.max(hi * 0.4, 20.0));
-    _yMinScale = math.max(0.0, lo - span * 0.35);
-    _yMaxScale = hi + span * 0.45;
+    final span = math.max(hi - lo, math.max(hi * 0.28, 16.0));
+    _yMinScale = math.max(0.0, lo - span * 0.25);
+    _yMaxScale = hi + span * 0.30;
     if (_yMaxScale <= _yMinScale + 1) _yMaxScale = _yMinScale + 20;
+  }
+
+  _MonotoneSpline _buildSpline(List<_PriceAnchor> sorted) {
+    final origin = sorted.first.date;
+    final xs = sorted
+        .map((a) => a.date.difference(origin).inDays.toDouble())
+        .toList();
+    final ys = sorted.map((a) => a.price).toList();
+    return _MonotoneSpline(xs, ys);
   }
 
   double _interpolatedPriceAt(DateTime dt) {
     if (_anchors.isEmpty) return 0;
-    if (!dt.isAfter(_anchors.first.date)) return _anchors.first.price;
-    if (!dt.isBefore(_anchors.last.date)) return _anchors.last.price;
-    for (var i = 0; i < _anchors.length - 1; i++) {
-      final a = _anchors[i];
-      final b = _anchors[i + 1];
-      if (!dt.isBefore(a.date) && !dt.isAfter(b.date)) {
-        final totalDays = math.max(1, b.date.difference(a.date).inDays);
-        final elapsed = dt.difference(a.date).inDays;
-        final t = elapsed / totalDays;
-        return a.price + (b.price - a.price) * t;
-      }
-    }
-    return _anchors.last.price;
+    final sorted = List<_PriceAnchor>.from(_anchors)
+      ..sort((a, b) => a.date.compareTo(b.date));
+    final spline = _buildSpline(sorted);
+    final x = dt.difference(sorted.first.date).inDays.toDouble();
+    return spline.evaluate(x);
   }
 
   void _fillMonthlyPoints() {
@@ -217,6 +325,20 @@ class _PriceHistoryEditorSheetState
     }
     _anchors.sort((a, b) => a.date.compareTo(b.date));
     setState(() => _recomputeYBounds());
+  }
+
+  void _nudgeSelectedPrice(double delta) {
+    final idx = _selectedIndex;
+    if (idx == null || idx < 0 || idx >= _anchors.length) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      final next = math.max(0.0, _anchors[idx].price + delta);
+      _anchors[idx] = _PriceAnchor(
+        date: _anchors[idx].date,
+        price: double.parse(next.toStringAsFixed(2)),
+      );
+      _recomputeYBounds();
+    });
   }
 
   Future<void> _addCustomPointDialog() async {
@@ -275,15 +397,20 @@ class _PriceHistoryEditorSheetState
                   setState(() {
                     _anchors.removeWhere(
                         (a) => MarketDataService.dateKeyOf(a.date) == key);
-                    _anchors.add(_PriceAnchor(date: date, price: val));
+                    _anchors.add(_PriceAnchor(
+                      date: date,
+                      price: double.parse(val.toStringAsFixed(2)),
+                    ));
                     _anchors.sort((a, b) => a.date.compareTo(b.date));
-                    if (date.isBefore(_minDate)) _minDate = date;
+                    _minDate = _anchors.first.date;
+                    _selectedIndex = _anchors.indexWhere(
+                        (a) => MarketDataService.dateKeyOf(a.date) == key);
                     _recomputeYBounds();
                   });
                 }
                 Navigator.pop(ctx);
               },
-              child: const Text('Add Point'),
+              child: const Text('Add'),
             ),
           ],
         ),
@@ -292,6 +419,7 @@ class _PriceHistoryEditorSheetState
   }
 
   Future<void> _editAnchorDialog(int idx) async {
+    if (idx < 0 || idx >= _anchors.length) return;
     final anchor = _anchors[idx];
     final priceCtrl =
         TextEditingController(text: anchor.price.toStringAsFixed(2));
@@ -299,14 +427,14 @@ class _PriceHistoryEditorSheetState
     final isStart = idx == 0;
     final isToday = idx == _anchors.length - 1;
 
-    final updated = await showDialog<bool>(
+    await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
           title: Text(isStart
               ? 'Start Point · ${DateFormat('MMM d, yyyy').format(date)}'
               : (isToday
-                  ? 'Current Value (Today)'
+                  ? 'Current Market Value'
                   : DateFormat('MMM d, yyyy').format(date))),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -321,7 +449,7 @@ class _PriceHistoryEditorSheetState
                       ? 'Market Value on Start Date (USD)'
                       : (isToday
                           ? 'Current Market Value (USD)'
-                          : 'Price (USD)'),
+                          : 'Market Value (USD)'),
                   prefixText: r'$',
                 ),
               ),
@@ -332,9 +460,7 @@ class _PriceHistoryEditorSheetState
                     final picked = await showDatePicker(
                       context: ctx,
                       initialDate: date,
-                      firstDate: isStart
-                          ? DateTime(2000, 1, 1)
-                          : _minDate.add(const Duration(days: 1)),
+                      firstDate: DateTime(2000, 1, 1),
                       lastDate: _maxDate.subtract(const Duration(days: 1)),
                     );
                     if (picked != null) {
@@ -354,37 +480,44 @@ class _PriceHistoryEditorSheetState
                 onPressed: () {
                   setState(() {
                     _anchors.removeAt(idx);
+                    _selectedIndex =
+                        _anchors.isEmpty ? null : math.min(idx, _anchors.length - 1);
                     _recomputeYBounds();
                   });
-                  Navigator.pop(ctx, false);
+                  Navigator.pop(ctx);
                 },
                 child: Text('Delete',
                     style: TextStyle(color: PistachioColors.of(ctx).loss)),
               ),
             TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
+              onPressed: () => Navigator.pop(ctx),
               child: const Text('Cancel'),
             ),
             FilledButton(
               onPressed: () {
                 final val = double.tryParse(priceCtrl.text.trim());
                 if (val != null && val >= 0) {
+                  final targetKey = MarketDataService.dateKeyOf(date);
                   setState(() {
-                    _anchors[idx] = _PriceAnchor(date: date, price: val);
+                    _anchors[idx] = _PriceAnchor(
+                      date: date,
+                      price: double.parse(val.toStringAsFixed(2)),
+                    );
                     _anchors.sort((a, b) => a.date.compareTo(b.date));
                     _minDate = _anchors.first.date;
+                    _selectedIndex = _anchors.indexWhere(
+                        (a) => MarketDataService.dateKeyOf(a.date) == targetKey);
                     _recomputeYBounds();
                   });
                 }
-                Navigator.pop(ctx, true);
+                Navigator.pop(ctx);
               },
-              child: const Text('Save'),
+              child: const Text('Apply'),
             ),
           ],
         ),
       ),
     );
-    if (updated == true && mounted) setState(() {});
   }
 
   Future<void> _saveCurve() async {
@@ -397,16 +530,13 @@ class _PriceHistoryEditorSheetState
         ..sort((a, b) => a.date.compareTo(b.date));
       final anchorKeys =
           sorted.map((a) => MarketDataService.dateKeyOf(a.date)).toSet();
+      final spline = _buildSpline(sorted);
 
       await db.transaction(() async {
-        // Clear old history in [minDate..maxDate] for this asset so the new
-        // drawn curve replaces flat steps cleanly!
         await (db.delete(db.historicalPrices)
               ..where((t) => t.symbol.equals(sym)))
             .go();
 
-        // Linearly interpolate daily closes between consecutive anchors so
-        // Net Worth, Account Detail, and Asset Comparison all render smoothly!
         final firstDay = sorted.first.date;
         final lastDay = sorted.last.date;
         final totalDays = math.max(0, lastDay.difference(firstDay).inDays);
@@ -415,7 +545,7 @@ class _PriceHistoryEditorSheetState
           final day = firstDay.add(Duration(days: d));
           final key = MarketDataService.dateKeyOf(day);
           final isAnchor = anchorKeys.contains(key);
-          final price = _interpolatedPriceAt(day);
+          final price = spline.evaluate(d.toDouble());
           final dec =
               DecimalUtils.quantize(Decimal.parse(price.toStringAsFixed(4)), 2);
 
@@ -430,7 +560,7 @@ class _PriceHistoryEditorSheetState
               );
         }
 
-        // Also update live price quote to match the final point if it's today
+        // Update live price quote to match the final point if it's today
         final lastAnchor = sorted.last;
         if (MarketDataService.dateKeyOf(lastAnchor.date) ==
             MarketDataService.dateKeyOf(_maxDate)) {
@@ -462,14 +592,15 @@ class _PriceHistoryEditorSheetState
   Widget build(BuildContext context) {
     final pColors = PistachioColors.of(context);
     final cs = Theme.of(context).colorScheme;
-    final activeAnchor = (_draggingIndex != null &&
-            _draggingIndex! >= 0 &&
-            _draggingIndex! < _anchors.length)
-        ? _anchors[_draggingIndex!]
+    final activeIdx = _draggingIndex ?? _selectedIndex;
+    final activeAnchor = (activeIdx != null &&
+            activeIdx >= 0 &&
+            activeIdx < _anchors.length)
+        ? _anchors[activeIdx]
         : null;
 
     return DraggableScrollableSheet(
-      initialChildSize: 0.9,
+      initialChildSize: 0.92,
       maxChildSize: 0.96,
       minChildSize: 0.6,
       expand: false,
@@ -496,14 +627,14 @@ class _PriceHistoryEditorSheetState
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        'Edit Price History',
+                        'Edit Market Price History',
                         style: TextStyle(
                             fontSize: 20, fontWeight: FontWeight.w700),
                       ),
                       Text(
-                        widget.displayTitle,
+                        '${widget.displayTitle}${widget.startPrice > 0 ? ' · Paid ${DecimalUtils.formatCurrency(Decimal.parse(widget.startPrice.toStringAsFixed(2)), widget.asset.currency)}' : ''}',
                         style:
-                            TextStyle(fontSize: 12.5, color: pColors.textMuted),
+                            TextStyle(fontSize: 12, color: pColors.textMuted),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -522,8 +653,11 @@ class _PriceHistoryEditorSheetState
                   ? const Center(child: CircularProgressIndicator())
                   : ListView(
                       controller: ctrl,
+                      physics: _draggingIndex != null
+                          ? const NeverScrollableScrollPhysics()
+                          : null,
                       children: [
-                        // Interactive Draggable Curve Card
+                        // Smooth Curve Editor Card
                         CashewCard(
                           padding: const EdgeInsets.fromLTRB(10, 14, 14, 14),
                           child: Column(
@@ -531,26 +665,20 @@ class _PriceHistoryEditorSheetState
                             children: [
                               Padding(
                                 padding: const EdgeInsets.only(left: 4),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        activeAnchor != null
-                                            ? '${DateFormat('MMM d, yyyy').format(activeAnchor.date)} · ${DecimalUtils.formatCurrency(Decimal.parse(activeAnchor.price.toStringAsFixed(2)), widget.asset.currency)}'
-                                            : 'Tap graph to add point · Drag dots up/down',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 13,
-                                          color: activeAnchor != null
-                                              ? cs.primary
-                                              : pColors.textMuted,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+                                child: Text(
+                                  activeAnchor != null
+                                      ? '${DateFormat('MMM d, yyyy').format(activeAnchor.date)} · ${DecimalUtils.formatCurrency(Decimal.parse(activeAnchor.price.toStringAsFixed(2)), widget.asset.currency)}'
+                                      : 'Tap a dot to select · Use buttons below for exact values',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13,
+                                    color: activeAnchor != null
+                                        ? cs.primary
+                                        : pColors.textMuted,
+                                  ),
                                 ),
                               ),
-                              const SizedBox(height: 12),
+                              const SizedBox(height: 10),
                               _InteractiveCurveCanvas(
                                 anchors: _anchors,
                                 minDate: _minDate,
@@ -558,35 +686,37 @@ class _PriceHistoryEditorSheetState
                                 minY: _yMinScale,
                                 maxY: _yMaxScale,
                                 currency: widget.asset.currency,
-                                activeIndex: _draggingIndex,
+                                selectedIndex: _selectedIndex,
+                                draggingIndex: _draggingIndex,
                                 lineColor: pColors.gain,
                                 gridColor: pColors.divider,
                                 textColor: pColors.textMuted,
+                                onSelectPoint: (idx) {
+                                  HapticFeedback.selectionClick();
+                                  setState(() => _selectedIndex = idx);
+                                },
                                 onDragStart: (idx) {
                                   HapticFeedback.selectionClick();
-                                  setState(() => _draggingIndex = idx);
-                                },
-                                onDragUpdate: (idx, newPrice, newDate) {
                                   setState(() {
-                                    final isEnd =
-                                        idx == 0 || idx == _anchors.length - 1;
-                                    _anchors[idx].price =
-                                        double.parse(newPrice.toStringAsFixed(2));
-                                    if (!isEnd && newDate != null) {
-                                      final prevD = _anchors[idx - 1]
-                                          .date
-                                          .add(const Duration(days: 1));
-                                      final nextD = _anchors[idx + 1]
-                                          .date
-                                          .subtract(const Duration(days: 1));
-                                      if (!newDate.isBefore(prevD) &&
-                                          !newDate.isAfter(nextD)) {
-                                        _anchors[idx].date = newDate;
-                                      }
+                                    _selectedIndex = idx;
+                                    _draggingIndex = idx;
+                                  });
+                                },
+                                onDragDelta: (idx, deltaPrice) {
+                                  setState(() {
+                                    final next = math.max(
+                                        0.0, _anchors[idx].price + deltaPrice);
+                                    _anchors[idx] = _PriceAnchor(
+                                      date: _anchors[idx].date,
+                                      price: double.parse(
+                                          next.toStringAsFixed(2)),
+                                    );
+                                    if (next > _yMaxScale * 0.94) {
+                                      _yMaxScale = next * 1.15;
                                     }
-                                    // Smoothly expand Y ceiling if dragged near top
-                                    if (newPrice > _yMaxScale * 0.94) {
-                                      _yMaxScale = newPrice * 1.25;
+                                    if (next < _yMinScale + (_yMaxScale - _yMinScale) * 0.05 &&
+                                        _yMinScale > 0) {
+                                      _yMinScale = math.max(0.0, next * 0.85);
                                     }
                                   });
                                 },
@@ -596,60 +726,152 @@ class _PriceHistoryEditorSheetState
                                     _recomputeYBounds();
                                   });
                                 },
-                                onTapAdd: (date, price) {
-                                  HapticFeedback.lightImpact();
-                                  setState(() {
-                                    _anchors.add(_PriceAnchor(
-                                      date: date,
-                                      price: double.parse(
-                                          price.toStringAsFixed(2)),
-                                    ));
-                                    _anchors.sort(
-                                        (a, b) => a.date.compareTo(b.date));
-                                    _recomputeYBounds();
-                                  });
-                                },
                               ),
-                              const SizedBox(height: 12),
+
+                              // Precision Fine-Tune Bar for the selected point
+                              if (activeAnchor != null && activeIdx != null) ...[
+                                const SizedBox(height: 10),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: cs.primary.withValues(alpha: 0.08),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                        color:
+                                            cs.primary.withValues(alpha: 0.25)),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      _NudgeChip(
+                                        label: '-5',
+                                        onTap: () => _nudgeSelectedPrice(-5),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      _NudgeChip(
+                                        label: '-1',
+                                        onTap: () => _nudgeSelectedPrice(-1),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          onTap: () =>
+                                              _editAnchorDialog(activeIdx),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                                vertical: 4),
+                                            child: Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              children: [
+                                                Flexible(
+                                                  child: Text(
+                                                    DecimalUtils.formatCurrency(
+                                                      Decimal.parse(activeAnchor
+                                                          .price
+                                                          .toStringAsFixed(2)),
+                                                      widget.asset.currency,
+                                                    ),
+                                                    style: TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      fontSize: 14,
+                                                      color: cs.primary,
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 4),
+                                                Icon(Icons.edit_outlined,
+                                                    size: 14,
+                                                    color: cs.primary),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      _NudgeChip(
+                                        label: '+1',
+                                        onTap: () => _nudgeSelectedPrice(1),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      _NudgeChip(
+                                        label: '+5',
+                                        onTap: () => _nudgeSelectedPrice(5),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+
+                              const SizedBox(height: 10),
                               Row(
                                 children: [
                                   Expanded(
                                     child: OutlinedButton.icon(
                                       style: OutlinedButton.styleFrom(
                                         visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 8),
                                       ),
                                       onPressed: _addCustomPointDialog,
                                       icon: const Icon(Icons.add_rounded,
-                                          size: 17),
-                                      label: const Text('Add Point'),
+                                          size: 16),
+                                      label: const Text(
+                                        'Point',
+                                        maxLines: 1,
+                                        softWrap: false,
+                                      ),
                                     ),
                                   ),
                                   const SizedBox(width: 6),
-                                  OutlinedButton(
-                                    style: OutlinedButton.styleFrom(
-                                      visualDensity: VisualDensity.compact,
+                                  Expanded(
+                                    child: OutlinedButton(
+                                      style: OutlinedButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 8),
+                                      ),
+                                      onPressed: _fillMonthlyPoints,
+                                      child: const Text(
+                                        'Monthly',
+                                        maxLines: 1,
+                                        softWrap: false,
+                                      ),
                                     ),
-                                    onPressed: _fillMonthlyPoints,
-                                    child: const Text('Monthly'),
                                   ),
                                   const SizedBox(width: 6),
-                                  OutlinedButton(
-                                    style: OutlinedButton.styleFrom(
-                                      visualDensity: VisualDensity.compact,
+                                  Expanded(
+                                    child: OutlinedButton(
+                                      style: OutlinedButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 8),
+                                      ),
+                                      onPressed: () {
+                                        HapticFeedback.selectionClick();
+                                        setState(() {
+                                          if (_anchors.length > 2) {
+                                            _anchors = [
+                                              _anchors.first,
+                                              _anchors.last,
+                                            ];
+                                            _selectedIndex = 1;
+                                            _recomputeYBounds();
+                                          }
+                                        });
+                                      },
+                                      child: const Text(
+                                        'Clear Mid',
+                                        maxLines: 1,
+                                        softWrap: false,
+                                      ),
                                     ),
-                                    onPressed: () {
-                                      HapticFeedback.selectionClick();
-                                      setState(() {
-                                        if (_anchors.length > 2) {
-                                          _anchors = [
-                                            _anchors.first,
-                                            _anchors.last,
-                                          ];
-                                          _recomputeYBounds();
-                                        }
-                                      });
-                                    },
-                                    child: const Text('Clear Mid'),
                                   ),
                                 ],
                               ),
@@ -665,7 +887,7 @@ class _PriceHistoryEditorSheetState
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Price Points (${_anchors.length}) · Tap to type exact value',
+                                'Market Price Points (${_anchors.length}) · Tap any row to edit',
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
@@ -676,7 +898,13 @@ class _PriceHistoryEditorSheetState
                               for (var i = 0; i < _anchors.length; i++)
                                 ListTile(
                                   dense: true,
-                                  contentPadding: EdgeInsets.zero,
+                                  selected: i == _selectedIndex,
+                                  selectedTileColor:
+                                      cs.primary.withValues(alpha: 0.08),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10)),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 8),
                                   leading: Icon(
                                     i == 0
                                         ? Icons.flag_outlined
@@ -686,7 +914,9 @@ class _PriceHistoryEditorSheetState
                                     size: i == 0 || i == _anchors.length - 1
                                         ? 18
                                         : 10,
-                                    color: pColors.gain,
+                                    color: i == _selectedIndex
+                                        ? cs.primary
+                                        : pColors.gain,
                                   ),
                                   title: Text(
                                     DateFormat('MMM d, yyyy')
@@ -695,9 +925,9 @@ class _PriceHistoryEditorSheetState
                                         fontWeight: FontWeight.w700),
                                   ),
                                   subtitle: i == 0
-                                      ? const Text('Start / Purchase Date')
+                                      ? const Text('Start Market Value')
                                       : (i == _anchors.length - 1
-                                          ? const Text('Current Value (Today)')
+                                          ? const Text('Current Market Value')
                                           : null),
                                   trailing: Row(
                                     mainAxisSize: MainAxisSize.min,
@@ -718,7 +948,10 @@ class _PriceHistoryEditorSheetState
                                           size: 16, color: pColors.textMuted),
                                     ],
                                   ),
-                                  onTap: () => _editAnchorDialog(i),
+                                  onTap: () {
+                                    setState(() => _selectedIndex = i);
+                                    _editAnchorDialog(i);
+                                  },
                                 ),
                             ],
                           ),
@@ -748,6 +981,37 @@ class _PriceHistoryEditorSheetState
   }
 }
 
+class _NudgeChip extends StatelessWidget {
+  const _NudgeChip({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Material(
+      color: cs.primary.withValues(alpha: 0.14),
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: 12,
+              color: cs.primary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _InteractiveCurveCanvas extends StatelessWidget {
   const _InteractiveCurveCanvas({
     required this.anchors,
@@ -756,14 +1020,15 @@ class _InteractiveCurveCanvas extends StatelessWidget {
     required this.minY,
     required this.maxY,
     required this.currency,
-    required this.activeIndex,
+    required this.selectedIndex,
+    required this.draggingIndex,
     required this.lineColor,
     required this.gridColor,
     required this.textColor,
+    required this.onSelectPoint,
     required this.onDragStart,
-    required this.onDragUpdate,
+    required this.onDragDelta,
     required this.onDragEnd,
-    required this.onTapAdd,
   });
 
   final List<_PriceAnchor> anchors;
@@ -772,18 +1037,19 @@ class _InteractiveCurveCanvas extends StatelessWidget {
   final double minY;
   final double maxY;
   final String currency;
-  final int? activeIndex;
+  final int? selectedIndex;
+  final int? draggingIndex;
   final Color lineColor;
   final Color gridColor;
   final Color textColor;
+  final void Function(int idx) onSelectPoint;
   final void Function(int idx) onDragStart;
-  final void Function(int idx, double newPrice, DateTime? newDate) onDragUpdate;
+  final void Function(int idx, double deltaPrice) onDragDelta;
   final VoidCallback onDragEnd;
-  final void Function(DateTime date, double price) onTapAdd;
 
   static const double _leftPad = 42;
   static const double _rightPad = 14;
-  static const double _topPad = 14;
+  static const double _topPad = 16;
   static const double _bottomPad = 24;
 
   Offset _toOffset(_PriceAnchor a, Size size) {
@@ -798,20 +1064,9 @@ class _InteractiveCurveCanvas extends StatelessWidget {
     );
   }
 
-  ({DateTime date, double price}) _fromOffset(Offset pos, Size size) {
-    final plotW = math.max(1.0, size.width - _leftPad - _rightPad);
-    final plotH = math.max(1.0, size.height - _topPad - _bottomPad);
-    final totalDays = math.max(1, maxDate.difference(minDate).inDays);
-    final tx = ((pos.dx - _leftPad) / plotW).clamp(0.0, 1.0);
-    final ty = (1.0 - ((pos.dy - _topPad) / plotH)).clamp(0.0, 1.0);
-    final dayOffset = (tx * totalDays).round().clamp(0, totalDays);
-    final price = math.max(0.0, minY + ty * (maxY - minY));
-    return (date: minDate.add(Duration(days: dayOffset)), price: price);
-  }
-
   int? _hitTest(Offset pos, Size size) {
     int? best;
-    var bestDist = 30.0;
+    var bestDist = 42.0; // Generous touch target so grabbing existing points is effortless
     for (var i = 0; i < anchors.length; i++) {
       final d = (pos - _toOffset(anchors[i], size)).distance;
       if (d < bestDist) {
@@ -825,35 +1080,35 @@ class _InteractiveCurveCanvas extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 235,
+      height: 230,
       width: double.infinity,
       child: LayoutBuilder(
         builder: (_, constraints) {
           final size = Size(constraints.maxWidth, constraints.maxHeight);
+          final plotH = math.max(1.0, size.height - _topPad - _bottomPad);
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapUp: (details) {
               final hit = _hitTest(details.localPosition, size);
-              if (hit != null) return;
-              final mapped = _fromOffset(details.localPosition, size);
-              if (mapped.date.isAfter(minDate) &&
-                  mapped.date.isBefore(maxDate)) {
-                onTapAdd(mapped.date, mapped.price);
+              if (hit != null) {
+                onSelectPoint(hit);
               }
             },
-            onPanStart: (details) {
+            onVerticalDragStart: (details) {
               final hit = _hitTest(details.localPosition, size);
               if (hit != null) {
                 onDragStart(hit);
               }
             },
-            onPanUpdate: (details) {
-              if (activeIndex == null) return;
-              final mapped = _fromOffset(details.localPosition, size);
-              onDragUpdate(activeIndex!, mapped.price, mapped.date);
+            onVerticalDragUpdate: (details) {
+              if (draggingIndex == null) return;
+              // Relative damped delta movement: smooth, predictable, zero sudden jumps!
+              final ySpan = math.max(1.0, maxY - minY);
+              final deltaPrice = -(details.delta.dy / plotH) * ySpan * 0.75;
+              onDragDelta(draggingIndex!, deltaPrice);
             },
-            onPanEnd: (_) => onDragEnd(),
-            onPanCancel: onDragEnd,
+            onVerticalDragEnd: (_) => onDragEnd(),
+            onVerticalDragCancel: onDragEnd,
             child: CustomPaint(
               size: size,
               painter: _CurvePainter(
@@ -863,7 +1118,8 @@ class _InteractiveCurveCanvas extends StatelessWidget {
                 minY: minY,
                 maxY: maxY,
                 currency: currency,
-                activeIndex: activeIndex,
+                selectedIndex: selectedIndex,
+                draggingIndex: draggingIndex,
                 lineColor: lineColor,
                 gridColor: gridColor,
                 textColor: textColor,
@@ -885,7 +1141,8 @@ class _CurvePainter extends CustomPainter {
     required this.minY,
     required this.maxY,
     required this.currency,
-    required this.activeIndex,
+    required this.selectedIndex,
+    required this.draggingIndex,
     required this.lineColor,
     required this.gridColor,
     required this.textColor,
@@ -898,7 +1155,8 @@ class _CurvePainter extends CustomPainter {
   final double minY;
   final double maxY;
   final String currency;
-  final int? activeIndex;
+  final int? selectedIndex;
+  final int? draggingIndex;
   final Color lineColor;
   final Color gridColor;
   final Color textColor;
@@ -917,13 +1175,13 @@ class _CurvePainter extends CustomPainter {
       ..color = gridColor
       ..strokeWidth = 0.9;
 
-    // 4 horizontal gridlines + flush-left Y-axis labels
     const ticks = 4;
     for (var i = 0; i <= ticks; i++) {
       final frac = i / ticks;
       final y = topPad + (1.0 - frac) * plotH;
       final val = minY + frac * (maxY - minY);
-      canvas.drawLine(Offset(leftPad, y), Offset(size.width - rightPad, y), gridPaint);
+      canvas.drawLine(
+          Offset(leftPad, y), Offset(size.width - rightPad, y), gridPaint);
 
       final tp = TextPainter(
         text: TextSpan(
@@ -935,7 +1193,6 @@ class _CurvePainter extends CustomPainter {
       tp.paint(canvas, Offset(2, y - tp.height / 2));
     }
 
-    // Start, middle, end X-axis date labels
     final dateFmt = DateFormat('MMM yy');
     final midDate = minDate.add(
         Duration(days: (maxDate.difference(minDate).inDays / 2).round()));
@@ -960,13 +1217,42 @@ class _CurvePainter extends CustomPainter {
 
     final pts = anchors.map(toOffset).toList();
 
-    // Gradient fill under curve
-    final fillPath = Path()..moveTo(pts.first.dx, topPad + plotH);
-    for (final p in pts) {
+    // Sample smooth monotone cubic spline across screen X for both fill & stroke!
+    final curvePts = <Offset>[];
+    if (anchors.length >= 2) {
+      final origin = anchors.first.date;
+      final xs = anchors
+          .map((a) => a.date.difference(origin).inDays.toDouble())
+          .toList();
+      final ys = anchors.map((a) => a.price).toList();
+      final spline = _MonotoneSpline(xs, ys);
+      final totalSpanDays = math.max(1.0, xs.last);
+      const samples = 96;
+      for (var s = 0; s <= samples; s++) {
+        final dayFrac = (s / samples) * totalSpanDays;
+        final val = spline.evaluate(dayFrac);
+        final dt = origin.add(Duration(milliseconds: (dayFrac * 86400000).round()));
+        final totalDays = math.max(1, maxDate.difference(minDate).inDays);
+        final tx = (dt.difference(minDate).inMilliseconds / (totalDays * 86400000))
+            .clamp(0.0, 1.0);
+        final ty =
+            ((val - minY) / math.max(1e-6, maxY - minY)).clamp(0.0, 1.0);
+        curvePts.add(Offset(
+          leftPad + tx * plotW,
+          topPad + (1.0 - ty) * plotH,
+        ));
+      }
+    } else {
+      curvePts.addAll(pts);
+    }
+
+    // Gradient fill under smooth curve
+    final fillPath = Path()..moveTo(curvePts.first.dx, topPad + plotH);
+    for (final p in curvePts) {
       fillPath.lineTo(p.dx, p.dy);
     }
     fillPath
-      ..lineTo(pts.last.dx, topPad + plotH)
+      ..lineTo(curvePts.last.dx, topPad + plotH)
       ..close();
 
     final fillPaint = Paint()
@@ -980,10 +1266,10 @@ class _CurvePainter extends CustomPainter {
       ).createShader(Rect.fromLTWH(leftPad, topPad, plotW, plotH));
     canvas.drawPath(fillPath, fillPaint);
 
-    // Connecting curve line
-    final linePath = Path()..moveTo(pts.first.dx, pts.first.dy);
-    for (var i = 1; i < pts.length; i++) {
-      linePath.lineTo(pts[i].dx, pts[i].dy);
+    // Smooth curved stroke
+    final linePath = Path()..moveTo(curvePts.first.dx, curvePts.first.dy);
+    for (var i = 1; i < curvePts.length; i++) {
+      linePath.lineTo(curvePts[i].dx, curvePts[i].dy);
     }
     canvas.drawPath(
       linePath,
@@ -995,24 +1281,25 @@ class _CurvePainter extends CustomPainter {
         ..strokeJoin = StrokeJoin.round,
     );
 
-    // Draggable point handles
+    // Anchor handles
     for (var i = 0; i < pts.length; i++) {
-      final isActive = i == activeIndex;
-      if (isActive) {
+      final isDragging = i == draggingIndex;
+      final isSelected = i == selectedIndex;
+      if (isDragging || isSelected) {
         canvas.drawCircle(
           pts[i],
-          15,
-          Paint()..color = lineColor.withValues(alpha: 0.22),
+          isDragging ? 16 : 13,
+          Paint()..color = lineColor.withValues(alpha: isDragging ? 0.30 : 0.20),
         );
       }
       canvas.drawCircle(
         pts[i],
-        isActive ? 8.5 : 6.5,
+        (isDragging || isSelected) ? 8.0 : 6.0,
         Paint()..color = Colors.white,
       );
       canvas.drawCircle(
         pts[i],
-        isActive ? 6.5 : 4.8,
+        (isDragging || isSelected) ? 6.0 : 4.4,
         Paint()..color = lineColor,
       );
     }

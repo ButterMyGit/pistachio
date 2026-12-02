@@ -289,21 +289,9 @@ class _AddPokemonCardSheetState extends ConsumerState<_AddPokemonCardSheet> {
 
       final now = DateTime.now();
       final todayKey = MarketDataService.dateKeyOf(now);
-      final acqKey = MarketDataService.dateKeyOf(_acquiredDate);
 
-      // Seed BOTH purchase-date historical price AND today's market price so
-      // value comparison & historical net worth charts immediately work!
-      if (unitPaid > Decimal.zero && acqKey != todayKey) {
-        await db.into(db.historicalPrices).insertOnConflictUpdate(
-              HistoricalPricesCompanion.insert(
-                symbol: symbol,
-                dateKey: acqKey,
-                closePrice: DecimalUtils.toDbString(unitPaid),
-                currency: const Value('USD'),
-                source: const Value('cost_basis'),
-              ),
-            );
-      }
+      // Record ONLY actual market value (never purchase price / cost basis!)
+      // so price history reflects true market value over time.
       final quotePrice = marketPrice > Decimal.zero ? marketPrice : unitPaid;
       if (quotePrice > Decimal.zero) {
         await db.into(db.priceQuotes).insertOnConflictUpdate(

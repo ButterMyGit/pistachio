@@ -17,6 +17,7 @@ import 'package:pistachio/theme/cashew_theme.dart';
 import 'package:pistachio/ui/sheets/account_editor_sheet.dart';
 import 'package:pistachio/ui/widgets/cashew_cards.dart';
 import 'package:pistachio/ui/widgets/tag_picker_widget.dart';
+import 'package:pistachio/ui/widgets/undo_delete_helper.dart';
 import 'package:uuid/uuid.dart';
 
 Future<bool?> showQuickEntrySheet(
@@ -792,12 +793,14 @@ class _QuickEntrySheetState extends ConsumerState<_QuickEntrySheet> {
                     icon:
                         Icon(Icons.delete_outline_rounded, color: pColors.loss),
                     onPressed: () async {
-                      final db = ref.read(databaseProvider);
-                      await (db.delete(db.activities)
-                            ..where(
-                                (t) => t.id.equals(widget.existingActivity!.id)))
-                          .go();
-                      ref.invalidate(netWorthSeriesProvider);
+                      final doomed = widget.existingActivity!;
+                      final label = ActivityType.fromDb(doomed.activityType).label;
+                      await deleteActivityWithUndo(
+                        context: context,
+                        ref: ref,
+                        activity: doomed,
+                        label: label,
+                      );
                       if (context.mounted) Navigator.pop(context, true);
                     },
                   ),

@@ -13,6 +13,7 @@ import 'package:pistachio/theme/cashew_icons.dart';
 import 'package:pistachio/theme/cashew_theme.dart';
 import 'package:pistachio/ui/sheets/quick_entry_sheet.dart';
 import 'package:pistachio/ui/widgets/cashew_cards.dart';
+import 'package:pistachio/ui/widgets/undo_delete_helper.dart';
 
 enum _TxSortOrder { newest, oldest, highestAmount, lowestAmount }
 
@@ -756,15 +757,15 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
                                           ],
                                         ),
                                       );
-                                      if (ok != true) return false;
-                                      final db = ref.read(databaseProvider);
-                                      await (db.delete(db.activities)
-                                            ..where((t) => t.id.equals(act.id)))
-                                          .go();
-                                      ref.invalidate(netWorthSeriesProvider);
-                                      ref.invalidate(
-                                          accountNetWorthSeriesProvider);
-                                      ref.invalidate(assetComparisonProvider);
+                                      if (ok != true || !context.mounted) {
+                                        return false;
+                                      }
+                                      await deleteActivityWithUndo(
+                                        context: context,
+                                        ref: ref,
+                                        activity: act,
+                                        label: titleStr,
+                                      );
                                       return true;
                                     },
                                     child: ListTile(

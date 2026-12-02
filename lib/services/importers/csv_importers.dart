@@ -19,6 +19,7 @@ class GenericCsvMapping {
     this.notesCol,
     this.marketPriceCol,
     this.metadataCol,
+    this.priceHistoryCol,
     this.defaultCurrency = 'USD',
     this.defaultAssetClass = AssetClass.equity,
   });
@@ -36,6 +37,7 @@ class GenericCsvMapping {
   final int? notesCol;
   final int? marketPriceCol;
   final int? metadataCol;
+  final int? priceHistoryCol;
   final String defaultCurrency;
   final AssetClass defaultAssetClass;
 }
@@ -1136,6 +1138,23 @@ class CsvImporters {
       final metadataJson = mapping.metadataCol != null
           ? _cell(r, mapping.metadataCol!).trim()
           : '';
+      final historyRaw = mapping.priceHistoryCol != null
+          ? _cell(r, mapping.priceHistoryCol!).trim()
+          : '';
+      Map<String, Decimal>? historyPts;
+      if (historyRaw.isNotEmpty) {
+        final parsedMap = <String, Decimal>{};
+        for (final part in historyRaw.split(';')) {
+          final sep = part.indexOf(':');
+          if (sep <= 0) continue;
+          final dk = part.substring(0, sep).trim();
+          final pv = DecimalUtils.tryParse(part.substring(sep + 1).trim());
+          if (dk.length == 10 && pv != null && pv >= Decimal.zero) {
+            parsedMap[dk] = DecimalUtils.quantize(pv, 2);
+          }
+        }
+        if (parsedMap.isNotEmpty) historyPts = parsedMap;
+      }
 
       final baseSig =
           '${ts.toUtc().toIso8601String().substring(0, 10)}|${type.dbValue}|$symbol|$qty|$amt|$cur';
@@ -1171,6 +1190,7 @@ class CsvImporters {
           marketPrice: (mktPrice != null && mktPrice > Decimal.zero)
               ? mktPrice
               : null,
+          priceHistoryPoints: historyPts,
           quantity: qty,
           unitPrice: price,
           cashAmount: DecimalUtils.quantizeCash(amt, cur),

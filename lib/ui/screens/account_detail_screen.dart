@@ -24,6 +24,7 @@ import 'package:pistachio/ui/sheets/quick_entry_sheet.dart';
 import 'package:pistachio/ui/widgets/cashew_cards.dart';
 import 'package:pistachio/ui/widgets/chart_helpers.dart';
 import 'package:pistachio/ui/widgets/tag_picker_widget.dart';
+import 'package:pistachio/ui/widgets/undo_delete_helper.dart';
 import 'package:uuid/uuid.dart';
 
 class AccountDetailScreen extends ConsumerStatefulWidget {
@@ -817,16 +818,14 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                           ],
                         ),
                       );
-                      if (ok != true) return false;
-                      final db = ref.read(databaseProvider);
-                      await (db.delete(db.activities)
-                            ..where((t) =>
-                                t.accountId.equals(widget.accountId) &
-                                t.assetId.equals(h.asset.id)))
-                          .go();
-                      ref.invalidate(netWorthSeriesProvider);
-                      ref.invalidate(accountNetWorthSeriesProvider);
-                      ref.invalidate(assetComparisonProvider);
+                      if (ok != true || !context.mounted) return false;
+                      await deleteHoldingActivitiesWithUndo(
+                        context: context,
+                        ref: ref,
+                        accountId: widget.accountId,
+                        assetId: h.asset.id,
+                        label: holdingLabel,
+                      );
                       return true;
                     },
                     child: CashewCard(
@@ -1058,14 +1057,13 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                           ],
                         ),
                       );
-                      if (ok != true) return false;
-                      final db = ref.read(databaseProvider);
-                      await (db.delete(db.activities)
-                            ..where((t) => t.id.equals(act.id)))
-                          .go();
-                      ref.invalidate(netWorthSeriesProvider);
-                      ref.invalidate(accountNetWorthSeriesProvider);
-                      ref.invalidate(assetComparisonProvider);
+                      if (ok != true || !context.mounted) return false;
+                      await deleteActivityWithUndo(
+                        context: context,
+                        ref: ref,
+                        activity: act,
+                        label: title,
+                      );
                       return true;
                     },
                     child: ListTile(

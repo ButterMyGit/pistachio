@@ -21,6 +21,7 @@ import 'package:pistachio/ui/sheets/quick_entry_sheet.dart';
 import 'package:pistachio/ui/widgets/cashew_cards.dart';
 import 'package:pistachio/ui/widgets/chart_helpers.dart';
 import 'package:pistachio/ui/widgets/layout_editor_sheet.dart';
+import 'package:pistachio/ui/widgets/undo_delete_helper.dart';
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key, required this.onNavigateTab});
@@ -649,14 +650,13 @@ class HomeScreen extends ConsumerWidget {
                                   ],
                                 ),
                               );
-                              if (ok != true) return false;
-                              final db = ref.read(databaseProvider);
-                              await (db.delete(db.activities)
-                                    ..where((t) => t.id.equals(act.id)))
-                                  .go();
-                              ref.invalidate(netWorthSeriesProvider);
-                              ref.invalidate(accountNetWorthSeriesProvider);
-                              ref.invalidate(assetComparisonProvider);
+                              if (ok != true || !context.mounted) return false;
+                              await deleteActivityWithUndo(
+                                context: context,
+                                ref: ref,
+                                activity: act,
+                                label: rowTitle,
+                              );
                               return true;
                             },
                             child: ListTile(

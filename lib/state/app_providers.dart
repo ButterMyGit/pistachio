@@ -614,6 +614,7 @@ final assetComparisonProvider =
   final allHist = await db.select(db.historicalPrices).get();
   final bySym = <String, Map<String, double>>{};
   for (final r in allHist) {
+    if (r.source == 'cost_basis') continue;
     final sym = r.symbol.toUpperCase();
     if (!heldBySym.containsKey(sym)) continue;
     final val = double.tryParse(r.closePrice);
@@ -637,9 +638,9 @@ final assetComparisonProvider =
     final sym = entry.key;
     final info = entry.value;
     final hist = Map<String, double>.from(bySym[sym] ?? {});
-    if (info.acqDate != null && info.avgCost > 0) {
+    if (hist.isEmpty && info.acqDate != null && info.avgCost > 0) {
       final acqKey = MarketDataService.dateKeyOf(info.acqDate!);
-      hist.putIfAbsent(acqKey, () => info.avgCost);
+      hist[acqKey] = info.avgCost;
     }
     final liveQ = quotes[sym];
     if (liveQ != null) {

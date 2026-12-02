@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 import 'package:decimal/decimal.dart';
@@ -6,6 +7,7 @@ import 'package:drift/drift.dart';
 import 'package:pistachio/core/money.dart';
 import 'package:pistachio/data/db/app_database.dart';
 import 'package:pistachio/data/models/enums.dart';
+import 'package:pistachio/services/market_data_service.dart';
 import 'package:pistachio/services/pokemon_card_service.dart';
 import 'package:uuid/uuid.dart';
 
@@ -34,6 +36,7 @@ class ParsedImportRow {
     this.assetClass = AssetClass.equity,
     this.assetMetadataJson,
     this.marketPrice,
+    this.priceHistoryPoints,
     this.counterpartySymbol,
     this.counterpartyAssetClass,
     this.quantity,
@@ -55,6 +58,7 @@ class ParsedImportRow {
   final AssetClass assetClass;
   final String? assetMetadataJson;
   final Decimal? marketPrice;
+  final Map<String, Decimal>? priceHistoryPoints;
   final String? counterpartySymbol;
   final AssetClass? counterpartyAssetClass;
   final Decimal? quantity;
@@ -284,16 +288,34 @@ class ImportUtils {
           DecimalUtils.quantize(row.marketPrice!, 2),
         );
         final curUp = row.currency.trim().toUpperCase();
+        final pkmMeta = PokemonCardMeta.tryParse(row.assetMetadataJson);
+        // Raw cards, sealed products, and PSA ≤ 6 slabs allow live TCGplayer
+        // refresh; high-grade slabs (PSA 7-10) stay safely locked as manual_curve.
+        final quoteSource = (pkmMeta != null &&
+                (pkmMeta.tracksRawPrice || pkmMeta.isSealed))
+            ? 'tcgplayer_seed'
+            : 'manual_curve';
         await db.into(db.priceQuotes).insertOnConflictUpdate(
               PriceQuotesCompanion.insert(
                 symbol: sym,
                 price: priceStr,
                 previousClose: Value(priceStr),
                 currency: Value(curUp),
-                source: const Value('manual_curve'),
+                source: Value(quoteSource),
                 updatedAt: Value(DateTime.now()),
               ),
             );
+      }
+
+      if (row.priceHistoryPoints != null &&
+          row.priceHistoryPoints!.isNotEmpty &&
+          assetRef != null) {
+        await _seedSmoothHistoryCurve(
+          db: db,
+          symbol: assetRef.symbol,
+          currency: row.currency.trim().toUpperCase(),
+          anchorsByDateKey: row.priceHistoryPoints!,
+        );
       }
 
       final cur = row.currency.trim().toUpperCase();
@@ -341,5 +363,123 @@ class ImportUtils {
       skippedDuplicates: skipped,
       createdAssets: createdAssets,
     );
+  }
+
+  /// Writes smooth Fritsch-Carlson monotone-cubic interpolated daily closes
+  /// between imported anchor dates into [db.historicalPrices].
+  static Future<void> _seedSmoothHistoryCurve({
+    required AppDatabase db,
+    required String symbol,
+    required String currency,
+    required Map<String, Decimal> anchorsByDateKey,
+  }) async {
+    final pts = <({DateTime date, double price})>[];
+    for (final e in anchorsByDateKey.entries) {
+      final dt = DateTime.tryParse(e.key);
+      if (dt == null) continue;
+      final d = DateTime(dt.year, dt.month, dt.day);
+      final p = e.value.toDouble();
+      if (p >= 0) pts.add((date: d, price: p));
+    }
+    if (pts.isEmpty) return;
+    pts.sort((a, b) => a.date.compareTo(b.date));
+
+    final sym = symbol.trim().toUpperCase();
+    final anchorKeys =
+        pts.map((p) => MarketDataService.dateKeyOf(p.date)).toSet();
+
+    await (db.delete(db.historicalPrices)..where((t) => t.symbol.equals(sym)))
+        .go();
+
+    if (pts.length == 1) {
+      final dec = DecimalUtils.quantize(
+          Decimal.parse(pts.first.price.toStringAsFixed(4)), 2);
+      await db.into(db.historicalPrices).insertOnConflictUpdate(
+            HistoricalPricesCompanion.insert(
+              symbol: sym,
+              dateKey: MarketDataService.dateKeyOf(pts.first.date),
+              closePrice: DecimalUtils.toDbString(dec),
+              currency: Value(currency),
+              source: const Value('manual_anchor'),
+            ),
+          );
+      return;
+    }
+
+    final origin = pts.first.date;
+    final xs =
+        pts.map((p) => p.date.difference(origin).inDays.toDouble()).toList();
+    final ys = pts.map((p) => p.price).toList();
+    final n = xs.length;
+    final dSlopes = List<double>.filled(n - 1, 0);
+    for (var i = 0; i < n - 1; i++) {
+      final dx = xs[i + 1] - xs[i];
+      dSlopes[i] = dx.abs() < 1e-9 ? 0.0 : (ys[i + 1] - ys[i]) / dx;
+    }
+    final m = List<double>.filled(n, 0);
+    m[0] = dSlopes[0];
+    m[n - 1] = dSlopes[n - 2];
+    for (var i = 1; i < n - 1; i++) {
+      if (dSlopes[i - 1] * dSlopes[i] <= 0) {
+        m[i] = 0;
+      } else {
+        final w1 = 2 * (xs[i + 1] - xs[i]) + (xs[i] - xs[i - 1]);
+        final w2 = (xs[i + 1] - xs[i]) + 2 * (xs[i] - xs[i - 1]);
+        m[i] = (w1 + w2) / (w1 / dSlopes[i - 1] + w2 / dSlopes[i]);
+      }
+    }
+    for (var i = 0; i < n - 1; i++) {
+      if (dSlopes[i].abs() < 1e-9) {
+        m[i] = 0;
+        m[i + 1] = 0;
+      } else {
+        final alpha = m[i] / dSlopes[i];
+        final beta = m[i + 1] / dSlopes[i];
+        final h = math.sqrt(alpha * alpha + beta * beta);
+        if (h > 3.0) {
+          final t = 3.0 / h;
+          m[i] = t * alpha * dSlopes[i];
+          m[i + 1] = t * beta * dSlopes[i];
+        }
+      }
+    }
+
+    double evalSpline(double qx) {
+      if (qx <= xs.first) return ys.first;
+      if (qx >= xs.last) return ys.last;
+      var i = 0;
+      while (i < n - 2 && qx > xs[i + 1]) {
+        i++;
+      }
+      final h = xs[i + 1] - xs[i];
+      if (h.abs() < 1e-9) return ys[i];
+      final t = ((qx - xs[i]) / h).clamp(0.0, 1.0);
+      final t2 = t * t;
+      final t3 = t2 * t;
+      final v = (2 * t3 - 3 * t2 + 1) * ys[i] +
+          (t3 - 2 * t2 + t) * h * m[i] +
+          (-2 * t3 + 3 * t2) * ys[i + 1] +
+          (t3 - t2) * h * m[i + 1];
+      return math.max(0.0, v);
+    }
+
+    final totalDays = math.max(0, pts.last.date.difference(origin).inDays);
+    for (var dayIdx = 0; dayIdx <= totalDays; dayIdx++) {
+      final day = origin.add(Duration(days: dayIdx));
+      final key = MarketDataService.dateKeyOf(day);
+      final val = evalSpline(dayIdx.toDouble());
+      final dec =
+          DecimalUtils.quantize(Decimal.parse(val.toStringAsFixed(4)), 2);
+      await db.into(db.historicalPrices).insertOnConflictUpdate(
+            HistoricalPricesCompanion.insert(
+              symbol: sym,
+              dateKey: key,
+              closePrice: DecimalUtils.toDbString(dec),
+              currency: Value(currency),
+              source: Value(
+                  anchorKeys.contains(key) ? 'manual_anchor' : 'manual_interp'),
+            ),
+          );
+    }
   }
 }

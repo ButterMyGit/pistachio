@@ -1,0 +1,4 @@
+- Overhauled Edit Market Price History: smooth monotone cubic curves between set points, instant visual updates when editing any point, generous dot selection with damped relative vertical drag + precision -5/-1/+1/+5 fine-tuning bar, single-line buttons, and true market-value history (never conflating purchase cost basis with historical market value)
+- Added a 3-second floating Undo toast whenever any transaction or holding is deleted
+- PSA 6 and lower-grade slabs (grade ≤ 6) now automatically track live TCGplayer raw market prices just like regular cards, and live refresh prefers direct TCGCSV TCGplayer market prices
+- Generic CSV importer now supports an optional Price History column to seed smooth market price curves on import
