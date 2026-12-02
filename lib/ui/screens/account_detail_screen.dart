@@ -439,12 +439,10 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                         }
                         return const SizedBox.shrink();
                       }
-                      if (series.points.length < 2 || settings.privacyMode) {
+                      if (series.points.length < 2) {
                         return Center(
                           child: Text(
-                            settings.privacyMode
-                                ? 'Chart hidden in privacy mode'
-                                : 'Refresh prices to view historical balance over time.',
+                            'Refresh prices to view historical balance over time.',
                             style: TextStyle(
                                 color: pColors.textMuted, fontSize: 12),
                           ),
@@ -489,8 +487,8 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
                                 sideTitles: SideTitles(showTitles: false)),
                             leftTitles: AxisTitles(
                               sideTitles: SideTitles(
-                                showTitles: true,
-                                reservedSize: 38,
+                                showTitles: !settings.privacyMode,
+                                reservedSize: settings.privacyMode ? 0 : 38,
                                 interval: bounds.interval,
                                 getTitlesWidget: (v, meta) => SideTitleWidget(
                                   meta: meta,
@@ -979,7 +977,17 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen> {
           if (accountActs.isNotEmpty) ...[
             const SizedBox(height: 10),
             CashewSectionHeader(
-                title: 'Recent Transactions (${accountActs.length})'),
+              title: 'Recent Transactions (${accountActs.length})',
+              actionLabel: 'See All',
+              onAction: () {
+                ref.read(transactionsAccountFilterProvider.notifier).state =
+                    widget.accountId;
+                ref.read(transactionsShowAllMonthsProvider.notifier).state =
+                    true;
+                ref.read(navTabIndexProvider.notifier).state = 1;
+                Navigator.of(context).popUntil((route) => route.isFirst);
+              },
+            ),
             CashewCard(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Column(

@@ -339,12 +339,10 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                           }
                           return const SizedBox.shrink();
                         }
-                        if (series.points.length < 2 || settings.privacyMode) {
+                        if (series.points.length < 2) {
                           return Center(
                             child: Text(
-                              settings.privacyMode
-                                  ? 'Hidden in privacy mode'
-                                  : 'Add dated transactions & refresh prices to reconstruct history.',
+                              'Add dated transactions & refresh prices to reconstruct history.',
                               style: TextStyle(color: pColors.textMuted),
                             ),
                           );
@@ -390,8 +388,8 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                                   sideTitles: SideTitles(showTitles: false)),
                               leftTitles: AxisTitles(
                                 sideTitles: SideTitles(
-                                  showTitles: true,
-                                  reservedSize: 38,
+                                  showTitles: !settings.privacyMode,
+                                  reservedSize: settings.privacyMode ? 0 : 38,
                                   interval: bounds.interval,
                                   getTitlesWidget: (v, meta) => SideTitleWidget(
                                     meta: meta,

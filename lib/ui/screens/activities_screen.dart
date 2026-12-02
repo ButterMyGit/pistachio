@@ -28,13 +28,11 @@ class ActivitiesScreen extends ConsumerStatefulWidget {
 class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
   bool _showSearch = false;
   String _search = '';
-  String? _filterAccountId;
   ActivityType? _filterType;
   _TxSortOrder _sortOrder = _TxSortOrder.newest;
 
-  /// Null means "All Months"; otherwise (year, month) for Cashew's sliding month selector.
-  DateTime? _selectedMonth;
-  bool _initializedMonth = false;
+  /// Null means "All Months"; defaults to the current calendar month.
+  DateTime? _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month);
   final _monthScrollCtrl = ScrollController();
 
   @override
@@ -119,8 +117,9 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
                   const Spacer(),
                   TextButton(
                     onPressed: () {
+                      ref.read(transactionsAccountFilterProvider.notifier).state =
+                          null;
                       setState(() {
-                        _filterAccountId = null;
                         _filterType = null;
                       });
                       setModalState(() {});
@@ -147,7 +146,8 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
                     ),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String?>(
-                      initialValue: _filterAccountId,
+                      key: ValueKey(ref.read(transactionsAccountFilterProvider)),
+                      initialValue: ref.read(transactionsAccountFilterProvider),
                       isExpanded: true,
                       decoration: const InputDecoration(
                         contentPadding:
@@ -165,7 +165,9 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
                             )),
                       ],
                       onChanged: (v) {
-                        setState(() => _filterAccountId = v);
+                        ref
+                            .read(transactionsAccountFilterProvider.notifier)
+                            .state = v;
                         setModalState(() {});
                       },
                     ),
@@ -309,13 +311,18 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
     final pColors = PistachioColors.of(context);
     final cs = Theme.of(context).colorScheme;
 
-    final months = _buildMonths(activities);
-    if (!_initializedMonth && activities.isNotEmpty) {
-      _initializedMonth = true;
-      // Default to the latest month that actually has transactions!
-      final latestTx = activities.first.timestamp;
-      _selectedMonth = DateTime(latestTx.year, latestTx.month);
+    final filterAccountId = ref.watch(transactionsAccountFilterProvider);
+    final showAllSignal = ref.watch(transactionsShowAllMonthsProvider);
+    if (showAllSignal) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(transactionsShowAllMonthsProvider.notifier).state = false;
+        setState(() => _selectedMonth = null);
+      });
     }
+
+    final months = _buildMonths(activities);
+    final nowYear = DateTime.now().year;
 
     final accountMap = {for (final a in accounts) a.id: a};
     final assetMap = {for (final a in assets) a.id: a};
@@ -327,9 +334,9 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
           return false;
         }
       }
-      if (_filterAccountId != null &&
-          act.accountId != _filterAccountId &&
-          act.counterpartyAccountId != _filterAccountId) {
+      if (filterAccountId != null &&
+          act.accountId != filterAccountId &&
+          act.counterpartyAccountId != filterAccountId) {
         return false;
       }
       if (_filterType != null && act.activityType != _filterType!.dbValue) {
@@ -409,7 +416,7 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
       }
     }
     final netBase = totalInflowBase - totalOutflowBase;
-    final hasActiveFilters = _filterAccountId != null || _filterType != null;
+    final hasActiveFilters = filterAccountId != null || _filterType != null;
 
     // Group by calendar day
     final grouped = <String, List<Activity>>{};
@@ -500,9 +507,9 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
       ),
       body: Column(
         children: [
-          // 1. Cashew-style Sliding Month Selector
+          // 1. Cashew-style Sliding Month Selector (uniform height; past years show year underneath)
           SizedBox(
-            height: 44,
+            height: 52,
             child: ListView(
               controller: _monthScrollCtrl,
               scrollDirection: Axis.horizontal,
@@ -520,11 +527,11 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
                   final sel = _selectedMonth != null &&
                       _selectedMonth!.year == m.year &&
                       _selectedMonth!.month == m.month;
-                  final label = m.year == DateTime.now().year
-                      ? DateFormat('MMMM').format(m)
-                      : DateFormat('MMM yyyy').format(m);
+                  final monthLabel = DateFormat('MMMM').format(m);
+                  final yearSub = m.year != nowYear ? '${m.year}' : null;
                   return _MonthPill(
-                    label: label,
+                    label: monthLabel,
+                    yearLabel: yearSub,
                     selected: sel,
                     onTap: () {
                       HapticFeedback.selectionClick();
@@ -602,12 +609,13 @@ class _ActivitiesScreenState extends ConsumerState<ActivitiesScreen> {
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    if (_filterAccountId != null)
+                    if (filterAccountId != null)
                       InputChip(
                         label: Text(
-                            accountMap[_filterAccountId]?.name ?? 'Account'),
-                        onDeleted: () =>
-                            setState(() => _filterAccountId = null),
+                            accountMap[filterAccountId]?.name ?? 'Account'),
+                        onDeleted: () => ref
+                            .read(transactionsAccountFilterProvider.notifier)
+                            .state = null,
                       ),
                     if (_filterType != null)
                       InputChip(
@@ -876,9 +884,11 @@ class _MonthPill extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.yearLabel,
   });
 
   final String label;
+  final String? yearLabel;
   final bool selected;
   final VoidCallback onTap;
 
@@ -893,20 +903,49 @@ class _MonthPill extends StatelessWidget {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
           decoration: BoxDecoration(
             color: selected ? cs.primary : pColors.cardSurface,
             borderRadius: BorderRadius.circular(14),
           ),
           alignment: Alignment.center,
-          child: Text(
-            label,
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              fontSize: 13,
-              color: selected ? cs.onPrimary : cs.onSurface,
-            ),
-          ),
+          child: yearLabel == null
+              ? Text(
+                  label,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                    color: selected ? cs.onPrimary : cs.onSurface,
+                  ),
+                )
+              : Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12.5,
+                        height: 1.05,
+                        color: selected ? cs.onPrimary : cs.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      yearLabel!,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 10,
+                        height: 1.05,
+                        color: selected
+                            ? cs.onPrimary.withValues(alpha: 0.78)
+                            : pColors.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
         ),
       ),
     );

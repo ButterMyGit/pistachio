@@ -689,3 +689,12 @@ final assetComparisonProvider =
   }
   return result;
 });
+
+/// Active bottom-navigation tab index (0=Home, 1=Transactions, 2=Analytics, 3=More).
+final navTabIndexProvider = StateProvider<int>((ref) => 0);
+
+/// Optional account filter for the Transactions tab (set when tapping "See All" on an Account page).
+final transactionsAccountFilterProvider = StateProvider<String?>((ref) => null);
+
+/// One-shot signal telling Transactions to switch to "All Months" when jumping from an Account page.
+final transactionsShowAllMonthsProvider = StateProvider<bool>((ref) => false);

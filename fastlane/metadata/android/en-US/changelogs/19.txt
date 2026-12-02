@@ -1,0 +1,4 @@
+- Added "See All" button on Account Recent Transactions that jumps straight to the Transactions tab filtered to that account
+- Transactions tab now defaults to the current calendar month, and past-year month pills display the year underneath in smaller text while keeping uniform pill height
+- Made Home screen account cards slightly shorter and skinnier so a 3rd account peeks in horizontally
+- Privacy Mode now keeps all line charts visible & interactive while hiding only the Y-axis currency values

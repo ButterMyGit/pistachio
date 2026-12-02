@@ -329,31 +329,33 @@ class HomeScreen extends ConsumerWidget {
                   )
                 else
                   SizedBox(
-                    height: 144,
+                    height: 122,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       clipBehavior: Clip.none,
                       itemCount: portfolio.accounts.length + 1,
-                      separatorBuilder: (_, __) => const SizedBox(width: 12),
+                      separatorBuilder: (_, __) => const SizedBox(width: 10),
                       itemBuilder: (_, idx) {
                         if (idx == portfolio.accounts.length) {
                           return SizedBox(
-                            width: 118,
+                            width: 104,
                             child: CashewCard(
                               onTap: () => showAccountEditorSheet(context),
+                              padding: const EdgeInsets.all(10),
                               borderColor: cs.primary.withValues(alpha: 0.35),
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
                                   Icon(Icons.add_circle_outline_rounded,
-                                      color: cs.primary, size: 30),
-                                  const SizedBox(height: 8),
+                                      color: cs.primary, size: 26),
+                                  const SizedBox(height: 6),
                                   Text(
                                     'Add Account',
+                                    textAlign: TextAlign.center,
                                     style: TextStyle(
                                       fontWeight: FontWeight.w700,
                                       color: cs.primary,
-                                      fontSize: 13,
+                                      fontSize: 12,
                                     ),
                                   ),
                                 ],
@@ -538,7 +540,11 @@ class HomeScreen extends ConsumerWidget {
                 CashewSectionHeader(
                   title: 'Recent Transactions',
                   actionLabel: 'See All',
-                  onAction: () => onNavigateTab(1),
+                  onAction: () {
+                    ref.read(transactionsAccountFilterProvider.notifier).state =
+                        null;
+                    onNavigateTab(1);
+                  },
                 ),
                 const SizedBox(height: 4),
                 if (activities.isEmpty)
@@ -1038,12 +1044,10 @@ class _NetWorthHeroCardState extends State<_NetWorthHeroCard> {
                   }
                   return const SizedBox.shrink();
                 }
-                if (series.points.length < 2 || widget.settings.privacyMode) {
+                if (series.points.length < 2) {
                   return Center(
                     child: Text(
-                      widget.settings.privacyMode
-                          ? 'Chart hidden in privacy mode'
-                          : 'Add transactions & refresh prices to build your history chart',
+                      'Add transactions & refresh prices to build your history chart',
                       style: TextStyle(color: pColors.textMuted, fontSize: 12),
                     ),
                   );
@@ -1087,8 +1091,8 @@ class _NetWorthHeroCardState extends State<_NetWorthHeroCard> {
                           sideTitles: SideTitles(showTitles: false)),
                       leftTitles: AxisTitles(
                         sideTitles: SideTitles(
-                          showTitles: true,
-                          reservedSize: 38,
+                          showTitles: !widget.settings.privacyMode,
+                          reservedSize: widget.settings.privacyMode ? 0 : 38,
                           interval: bounds.interval,
                           getTitlesWidget: (v, meta) => SideTitleWidget(
                             meta: meta,
@@ -1244,10 +1248,10 @@ class _AccountHomeCard extends StatelessWidget {
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
         child: SizedBox(
-          width: 174,
+          width: 140,
           child: CashewCard(
             onTap: onTap,
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(11),
             color: isDefault ? color.withValues(alpha: 0.14) : null,
             borderColor:
                 isDefault ? color : color.withValues(alpha: 0.28),
@@ -1256,12 +1260,12 @@ class _AccountHomeCard extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    CashewIcons.badge(acct.iconName, color: color, size: 34),
+                    CashewIcons.badge(acct.iconName, color: color, size: 30),
                     const Spacer(),
                     if (isDefault)
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 7, vertical: 3),
+                            horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
                           color: color,
                           borderRadius: BorderRadius.circular(10),
@@ -1269,7 +1273,7 @@ class _AccountHomeCard extends StatelessWidget {
                         child: const Text(
                           'Active',
                           style: TextStyle(
-                            fontSize: 10,
+                            fontSize: 9.5,
                             fontWeight: FontWeight.w700,
                             color: Colors.white,
                           ),
@@ -1279,7 +1283,7 @@ class _AccountHomeCard extends StatelessWidget {
                       Text(
                         acct.defaultCurrency,
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: 10.5,
                           fontWeight: FontWeight.w700,
                           color: pColors.textMuted,
                         ),
@@ -1290,26 +1294,29 @@ class _AccountHomeCard extends StatelessWidget {
                 Text(
                   acct.name,
                   style: const TextStyle(
-                      fontWeight: FontWeight.w700, fontSize: 14),
+                      fontWeight: FontWeight.w700, fontSize: 13),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  DecimalUtils.formatCurrency(
-                    summary.totalValueBase,
-                    baseCurrency,
-                    privacyMode: privacyMode,
+                const SizedBox(height: 1),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    DecimalUtils.formatCurrency(
+                      summary.totalValueBase,
+                      baseCurrency,
+                      privacyMode: privacyMode,
+                    ),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 15.5),
+                    maxLines: 1,
                   ),
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w700, fontSize: 17),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(height: 1),
                 Text(
-                  '${summary.holdings.length} holdings · Cash ${DecimalUtils.formatCurrency(summary.totalCashBase, baseCurrency, privacyMode: privacyMode, compact: true)}',
-                  style: TextStyle(fontSize: 11, color: pColors.textMuted),
+                  '${summary.holdings.length} holdings · ${DecimalUtils.formatCurrency(summary.totalCashBase, baseCurrency, privacyMode: privacyMode, compact: true)}',
+                  style: TextStyle(fontSize: 10.5, color: pColors.textMuted),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),

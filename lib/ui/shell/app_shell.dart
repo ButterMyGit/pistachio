@@ -20,7 +20,6 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell>
     with WidgetsBindingObserver {
-  int _tabIndex = 0;
   bool _unlocked = true;
   bool _checkedInitialLock = false;
   DateTime? _pausedAt;
@@ -118,9 +117,14 @@ class _AppShellState extends ConsumerState<AppShell>
       );
     }
 
+    final tabIndex = ref.watch(navTabIndexProvider);
     final pages = [
-      HomeScreen(onNavigateTab: (i) => setState(() => _tabIndex = i)),
-      ActivitiesScreen(onOpenSettings: () => setState(() => _tabIndex = 3)),
+      HomeScreen(
+        onNavigateTab: (i) => ref.read(navTabIndexProvider.notifier).state = i,
+      ),
+      ActivitiesScreen(
+        onOpenSettings: () => ref.read(navTabIndexProvider.notifier).state = 3,
+      ),
       const AnalyticsScreen(),
       const MoreScreen(),
     ];
@@ -131,8 +135,8 @@ class _AppShellState extends ConsumerState<AppShell>
         switchInCurve: Curves.easeOut,
         switchOutCurve: Curves.easeIn,
         child: KeyedSubtree(
-          key: ValueKey(_tabIndex),
-          child: pages[_tabIndex],
+          key: ValueKey(tabIndex),
+          child: pages[tabIndex],
         ),
       ),
       floatingActionButton: FloatingActionButton(
@@ -148,10 +152,10 @@ class _AppShellState extends ConsumerState<AppShell>
         child: const Icon(Icons.add_rounded, size: 28),
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
+        selectedIndex: tabIndex,
         onDestinationSelected: (i) {
           HapticFeedback.selectionClick();
-          setState(() => _tabIndex = i);
+          ref.read(navTabIndexProvider.notifier).state = i;
         },
         destinations: const [
           NavigationDestination(
